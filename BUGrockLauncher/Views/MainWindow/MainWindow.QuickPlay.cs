@@ -285,7 +285,8 @@ namespace BUGrockLauncher {
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string curDir = Directory.GetCurrentDirectory();
-            var dirsToScan = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { baseDir, curDir };
+            string pkgDir = InstanceManager.Instance.PackagesDirectory;
+            var dirsToScan = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { baseDir, curDir, pkgDir };
 
             var currentActive = GetCurrentlyActiveVersion();
 
@@ -638,8 +639,8 @@ namespace BUGrockLauncher {
                         return;
                     }
 
-                    string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                    string targetDir = Path.Combine(baseDir, (candidate.VersionType == VersionType.Preview ? "Minecraft-Preview-" : "Minecraft-") + candidate.Name);
+                    string cleanVerDirName = InstanceManager.SanitizeInstanceName((candidate.VersionType == VersionType.Preview ? "Preview-" : "") + candidate.Name);
+                    string targetDir = Path.Combine(InstanceManager.Instance.InstancesDirectory, cleanVerDirName);
                     targetVer.GameDirectory = targetDir;
 
                     _heroCancelSource = new CancellationTokenSource();
@@ -666,8 +667,19 @@ namespace BUGrockLauncher {
                         return;
                     }
 
+                    var createdInst = InstanceManager.Instance.CreateInstance(
+                        candidate.Name,
+                        candidate.Name,
+                        candidate.PackageType,
+                        candidate.VersionType,
+                        targetDir,
+                        candidate.PackageFilePath);
+                    targetVer.InstanceId = createdInst.Id;
+                    targetVer.CustomInstanceName = createdInst.Name;
+                    targetVer.DataDirectory = createdInst.DataDirectory;
                     targetVer.UpdateInstallStatus();
                     candidate.InstalledDirectory = targetDir;
+                    candidate.InstanceId = createdInst.Id;
                 }
 
                 ShowHeroProgress(actionType, "Launching Minecraft...");

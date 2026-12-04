@@ -226,36 +226,46 @@ namespace BUGrockLauncher.Helpers
                 Trace.WriteLine("Error grouping instance worlds: " + ex.Message);
             }
 
-            // 2. GDK Minecraft Bedrock (Retail Active Installation)
+            // 2. GDK Minecraft Bedrock (Retail Active Installation - skip if junctioned to a portable launcher instance)
             try
             {
-                string gdkVersion = DetectInstalledPackageVersion(MinecraftPackageFamilies.MINECRAFT);
-                if (string.IsNullOrEmpty(gdkVersion)) gdkVersion = "Latest";
-
-                var gdkDirs = new List<string>();
-                string usersRoot = Path.Combine(appData, "Minecraft Bedrock", "Users");
-                if (Directory.Exists(usersRoot))
+                string gdkRoot = Path.Combine(appData, "Minecraft Bedrock");
+                if (!JunctionHelper.IsPointingInsideLauncher(gdkRoot))
                 {
-                    foreach (var userDir in Directory.GetDirectories(usersRoot))
+                    string gdkVersion = DetectInstalledPackageVersion(MinecraftPackageFamilies.MINECRAFT);
+                    if (string.IsNullOrEmpty(gdkVersion)) gdkVersion = "Latest";
+
+                    var gdkDirs = new List<string>();
+                    string usersRoot = Path.Combine(gdkRoot, "Users");
+                    if (Directory.Exists(usersRoot))
                     {
-                        string wPath = Path.Combine(userDir, "games", "com.mojang", "minecraftWorlds");
-                        if (Directory.Exists(wPath)) gdkDirs.Add(wPath);
+                        foreach (var userDir in Directory.GetDirectories(usersRoot))
+                        {
+                            string uMojang = Path.Combine(userDir, "games", "com.mojang");
+                            if (JunctionHelper.IsPointingInsideLauncher(uMojang)) continue;
+                            string wPath = Path.Combine(uMojang, "minecraftWorlds");
+                            if (Directory.Exists(wPath)) gdkDirs.Add(wPath);
+                        }
                     }
-                }
-                string sharedWorlds = Path.Combine(appData, "Minecraft Bedrock", "Users", "Shared", "games", "com.mojang", "minecraftWorlds");
-                if (Directory.Exists(sharedWorlds)) gdkDirs.Add(sharedWorlds);
-
-                var gdkWorlds = ScanWorldsInDirectories(gdkDirs, seenWorldPaths);
-                if (gdkWorlds.Count > 0)
-                {
-                    groups.Add(new VersionWorldGroup
+                    string sharedMojang = Path.Combine(gdkRoot, "Users", "Shared", "games", "com.mojang");
+                    if (!JunctionHelper.IsPointingInsideLauncher(sharedMojang))
                     {
-                        VersionName = "Minecraft_Bedrock_GDK",
-                        VersionNumber = gdkVersion,
-                        Category = "Bedrock GDK",
-                        SourceDirectories = gdkDirs,
-                        Worlds = gdkWorlds
-                    });
+                        string sharedWorlds = Path.Combine(sharedMojang, "minecraftWorlds");
+                        if (Directory.Exists(sharedWorlds)) gdkDirs.Add(sharedWorlds);
+                    }
+
+                    var gdkWorlds = ScanWorldsInDirectories(gdkDirs, seenWorldPaths);
+                    if (gdkWorlds.Count > 0)
+                    {
+                        groups.Add(new VersionWorldGroup
+                        {
+                            VersionName = "Minecraft_Bedrock_GDK",
+                            VersionNumber = gdkVersion,
+                            Category = "Bedrock GDK",
+                            SourceDirectories = gdkDirs,
+                            Worlds = gdkWorlds
+                        });
+                    }
                 }
             }
             catch (Exception ex)
@@ -263,34 +273,40 @@ namespace BUGrockLauncher.Helpers
                 Trace.WriteLine("Error grouping GDK worlds: " + ex.Message);
             }
 
-            // 3. GDK Bedrock Preview
+            // 3. GDK Bedrock Preview (skip if junctioned to a portable launcher instance)
             try
             {
-                string previewVersion = DetectInstalledPackageVersion(MinecraftPackageFamilies.MINECRAFT_PREVIEW);
-                if (string.IsNullOrEmpty(previewVersion)) previewVersion = "Preview";
-
-                var previewDirs = new List<string>();
-                string previewUsersRoot = Path.Combine(appData, "Minecraft Bedrock Preview", "Users");
-                if (Directory.Exists(previewUsersRoot))
+                string previewRoot = Path.Combine(appData, "Minecraft Bedrock Preview");
+                if (!JunctionHelper.IsPointingInsideLauncher(previewRoot))
                 {
-                    foreach (var userDir in Directory.GetDirectories(previewUsersRoot))
+                    string previewVersion = DetectInstalledPackageVersion(MinecraftPackageFamilies.MINECRAFT_PREVIEW);
+                    if (string.IsNullOrEmpty(previewVersion)) previewVersion = "Preview";
+
+                    var previewDirs = new List<string>();
+                    string previewUsersRoot = Path.Combine(previewRoot, "Users");
+                    if (Directory.Exists(previewUsersRoot))
                     {
-                        string wPath = Path.Combine(userDir, "games", "com.mojang", "minecraftWorlds");
-                        if (Directory.Exists(wPath)) previewDirs.Add(wPath);
+                        foreach (var userDir in Directory.GetDirectories(previewUsersRoot))
+                        {
+                            string uMojang = Path.Combine(userDir, "games", "com.mojang");
+                            if (JunctionHelper.IsPointingInsideLauncher(uMojang)) continue;
+                            string wPath = Path.Combine(uMojang, "minecraftWorlds");
+                            if (Directory.Exists(wPath)) previewDirs.Add(wPath);
+                        }
                     }
-                }
 
-                var previewWorlds = ScanWorldsInDirectories(previewDirs, seenWorldPaths);
-                if (previewWorlds.Count > 0)
-                {
-                    groups.Add(new VersionWorldGroup
+                    var previewWorlds = ScanWorldsInDirectories(previewDirs, seenWorldPaths);
+                    if (previewWorlds.Count > 0)
                     {
-                        VersionName = "Minecraft_Bedrock_Preview",
-                        VersionNumber = previewVersion,
-                        Category = "Bedrock Preview",
-                        SourceDirectories = previewDirs,
-                        Worlds = previewWorlds
-                    });
+                        groups.Add(new VersionWorldGroup
+                        {
+                            VersionName = "Minecraft_Bedrock_Preview",
+                            VersionNumber = previewVersion,
+                            Category = "Bedrock Preview",
+                            SourceDirectories = previewDirs,
+                            Worlds = previewWorlds
+                        });
+                    }
                 }
             }
             catch (Exception ex)
@@ -298,11 +314,12 @@ namespace BUGrockLauncher.Helpers
                 Trace.WriteLine("Error grouping Preview worlds: " + ex.Message);
             }
 
-            // 4. Legacy UWP Minecraft
+            // 4. Legacy UWP Minecraft (skip if junctioned to a portable launcher instance)
             try
             {
-                string uwpWorldsDir = Path.Combine(localAppData, "Packages", "Microsoft.MinecraftUWP_8wekyb3d8bbwe", "LocalState", "games", "com.mojang", "minecraftWorlds");
-                if (Directory.Exists(uwpWorldsDir))
+                string uwpMojang = Path.Combine(localAppData, "Packages", "Microsoft.MinecraftUWP_8wekyb3d8bbwe", "LocalState", "games", "com.mojang");
+                string uwpWorldsDir = Path.Combine(uwpMojang, "minecraftWorlds");
+                if (!JunctionHelper.IsPointingInsideLauncher(uwpMojang) && Directory.Exists(uwpWorldsDir))
                 {
                     var uwpDirs = new List<string> { uwpWorldsDir };
                     var uwpWorlds = ScanWorldsInDirectories(uwpDirs, seenWorldPaths);

@@ -33,23 +33,22 @@ namespace BUGrockLauncher.Services
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
             // 1. Primary: Modern GDK Minecraft Bedrock (Users\Shared\games\com.mojang)
-            string gdkShared = Path.Combine(appData, "Minecraft Bedrock", "Users", "Shared", "games", "com.mojang");
-            if (Directory.Exists(Path.Combine(appData, "Minecraft Bedrock")))
+            string gdkRoot = Path.Combine(appData, "Minecraft Bedrock");
+            string gdkShared = Path.Combine(gdkRoot, "Users", "Shared", "games", "com.mojang");
+            if (Directory.Exists(gdkShared))
             {
                 AddIfValid(gdkShared);
+            }
+            else if (Directory.Exists(Path.Combine(gdkRoot, "games", "com.mojang")))
+            {
+                AddIfValid(Path.Combine(gdkRoot, "games", "com.mojang"));
             }
 
             // 2. Legacy UWP Bedrock (Packages\Microsoft.MinecraftUWP_...\LocalState\games\com.mojang)
             string uwpPath = Path.Combine(localAppData, "Packages", "Microsoft.MinecraftUWP_8wekyb3d8bbwe", "LocalState", "games", "com.mojang");
-            if (Directory.Exists(Path.Combine(localAppData, "Packages", "Microsoft.MinecraftUWP_8wekyb3d8bbwe")))
+            if (Directory.Exists(uwpPath))
             {
                 AddIfValid(uwpPath);
-            }
-
-            // Fallback
-            if (paths.Count == 0)
-            {
-                paths.Add(gdkShared);
             }
 
             return paths;
@@ -80,7 +79,64 @@ namespace BUGrockLauncher.Services
         public static string GetComMojangPath()
         {
             var all = GetAllActiveMojangPaths();
-            return all.FirstOrDefault() ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages", "Microsoft.MinecraftUWP_8wekyb3d8bbwe", "LocalState", "games", "com.mojang");
+            if (all.Count > 0) return all[0];
+
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            return Path.Combine(appData, "Minecraft Bedrock", "Users", "Shared", "games", "com.mojang");
+        }
+
+        private static bool IsSystemMojangLinkedToLauncher(string comMojang)
+        {
+            if (JunctionHelper.IsPointingInsideLauncher(comMojang)) return true;
+
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string gdkRoot = Path.Combine(appData, "Minecraft Bedrock");
+            if (comMojang.StartsWith(gdkRoot, StringComparison.OrdinalIgnoreCase) &&
+                JunctionHelper.IsPointingInsideLauncher(gdkRoot))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static (bool IsExternalInstalled, string VersionName) DetectExternalSystemMinecraft(Version? activeVersion)
+        {
+            if (activeVersion != null && activeVersion.IsExternal)
+            {
+                return (true, activeVersion.Name);
+            }
+
+            try
+            {
+                string baseDir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+                var pkgManager = new Windows.Management.Deployment.PackageManager();
+                foreach (string family in new[] { MinecraftPackageFamilies.MINECRAFT, MinecraftPackageFamilies.MINECRAFT_PREVIEW })
+                {
+                    foreach (var pkg in pkgManager.FindPackages(family))
+                    {
+                        try
+                        {
+                            string loc = pkg.InstalledLocation?.Path ?? string.Empty;
+                            if (string.IsNullOrWhiteSpace(loc) || !Directory.Exists(loc)) continue;
+
+                            string fullLoc = Path.GetFullPath(loc)
+                                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                            if (fullLoc.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase)) continue;
+
+                            var v = pkg.Id.Version;
+                            string verStr = v.Revision > 0 ? $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}" : $"{v.Major}.{v.Minor}.{v.Build}";
+                            return (true, verStr);
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+
+            return (false, string.Empty);
         }
 
         public static List<DownloadedAddonItem> ScanDownloadedAddons()
@@ -364,29 +420,68 @@ namespace BUGrockLauncher.Services
             var list = new List<TargetMinecraftVersion>();
             string comMojang = GetComMojangPath();
 
-            // 1. Active / System Bedrock
-            bool comMojangExists = Directory.Exists(comMojang);
-            string activeVerName = activeVersion != null ? activeVersion.Name : (comMojangExists ? "System Bedrock" : "None");
+            // 1. External System Bedrock OR Saved Data Folder (only when not a junction pointing to our own portable instances)
+            bool comMojangExists = Directory.Exists(comMojang) && !IsSystemMojangLinkedToLauncher(comMojang);
             if (comMojangExists)
             {
-                list.Add(new TargetMinecraftVersion
+                var (hasExternalGame, extVerName) = DetectExternalSystemMinecraft(activeVersion);
+                if (hasExternalGame)
                 {
-                    Name = $"Active Minecraft ({activeVerName})",
-                    VersionString = ExtractNumericVersion(activeVerName),
-                    DirectoryPath = comMojang,
-                    IsActiveOrExternal = true,
-                    IsExtractedDirectory = false,
-                    DisplayType = "System Bedrock (com.mojang)",
-                    Subtitle = "Direct install to active game data folder"
-                });
+                    list.Add(new TargetMinecraftVersion
+                    {
+                        Name = $"Active Minecraft ({extVerName})",
+                        VersionString = ExtractNumericVersion(extVerName),
+                        DirectoryPath = comMojang,
+                        IsActiveOrExternal = true,
+                        IsExtractedDirectory = false,
+                        IsDataFolderOnly = false,
+                        DisplayType = "System Bedrock (com.mojang)",
+                        Subtitle = "Direct install to external Microsoft Store game data folder"
+                    });
+                }
+                else
+                {
+                    list.Add(new TargetMinecraftVersion
+                    {
+                        Name = "Saved Data Folder (com.mojang)",
+                        VersionString = string.Empty,
+                        DirectoryPath = comMojang,
+                        IsActiveOrExternal = true,
+                        IsExtractedDirectory = false,
+                        IsDataFolderOnly = true,
+                        DisplayType = "⚠️ No game installation detected — Saved data folder only",
+                        Subtitle = $"No Minecraft installed • Leftover data at: {comMojang}"
+                    });
+                }
             }
 
-            // 2. Extracted directories in Launcher base directory and known versions
+            // 2. Portable Instances & Extracted directories in Launcher base directory
             var visitedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (comMojangExists) visitedDirs.Add(comMojang);
+            if (comMojangExists) visitedDirs.Add(Path.GetFullPath(comMojang));
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             var candidateDirs = new List<string>();
+            var instances = InstanceManager.Instance.GetInstances();
+
+            foreach (var inst in instances)
+            {
+                if (!string.IsNullOrWhiteSpace(inst.GameDirectory) && Directory.Exists(inst.GameDirectory))
+                {
+                    candidateDirs.Add(inst.GameDirectory);
+                }
+            }
+
+            string instancesDir = Path.Combine(baseDir, "instances");
+            if (Directory.Exists(instancesDir))
+            {
+                candidateDirs.AddRange(Directory.GetDirectories(instancesDir));
+            }
+
+            string impDir = Path.Combine(baseDir, "imported_versions");
+            if (Directory.Exists(impDir))
+            {
+                candidateDirs.AddRange(Directory.GetDirectories(impDir));
+            }
 
             if (Directory.Exists(baseDir))
             {
@@ -397,7 +492,7 @@ namespace BUGrockLauncher.Services
             {
                 foreach (var kv in knownVersions)
                 {
-                    if (kv.IsInstalled && !string.IsNullOrEmpty(kv.GameDirectory) && Directory.Exists(kv.GameDirectory))
+                    if (!kv.IsExternal && kv.IsInstalled && !string.IsNullOrEmpty(kv.GameDirectory) && Directory.Exists(kv.GameDirectory))
                     {
                         candidateDirs.Add(kv.GameDirectory);
                     }
@@ -407,23 +502,37 @@ namespace BUGrockLauncher.Services
             foreach (var dir in candidateDirs.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 if (dir.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) != -1) continue;
-                if (!visitedDirs.Add(dir)) continue;
+                if (!visitedDirs.Add(Path.GetFullPath(dir))) continue;
 
-                string dirName = Path.GetFileName(dir);
-                string verNumber = ExtractNumericVersion(dirName);
+                var instInfo = instances.FirstOrDefault(i => string.Equals(Path.GetFullPath(i.GameDirectory), Path.GetFullPath(dir), StringComparison.OrdinalIgnoreCase));
+                string dirName = instInfo != null && !string.IsNullOrWhiteSpace(instInfo.Name) ? instInfo.Name : Path.GetFileName(dir);
+                string verNumber = instInfo != null && !string.IsNullOrWhiteSpace(instInfo.VersionNumber) ? instInfo.VersionNumber : ExtractNumericVersion(dirName);
                 if (string.IsNullOrEmpty(verNumber)) verNumber = "1.0.0";
+
+                string displayName = (!string.Equals(dirName, verNumber, StringComparison.OrdinalIgnoreCase) && !dirName.Contains(verNumber))
+                    ? $"{dirName} ({verNumber})"
+                    : dirName;
 
                 list.Add(new TargetMinecraftVersion
                 {
-                    Name = dirName,
+                    Name = displayName,
                     VersionString = verNumber,
                     DirectoryPath = dir,
                     IsActiveOrExternal = false,
                     IsExtractedDirectory = true,
-                    DisplayType = "Extracted Launcher Version",
-                    Subtitle = $"Files located at: {dir}"
+                    IsDataFolderOnly = false,
+                    DisplayType = "Portable Launcher Instance",
+                    Subtitle = $"Portable data: {Path.Combine(dir, "data", "com.mojang")}"
                 });
             }
+
+            list.Sort((a, b) => {
+                if (a.IsDataFolderOnly != b.IsDataFolderOnly) return a.IsDataFolderOnly ? 1 : -1;
+                if (a.IsActiveOrExternal != b.IsActiveOrExternal) return a.IsActiveOrExternal ? -1 : 1;
+                int vComp = VersionComparerHelper.CompareVersionStrings(b.VersionString, a.VersionString);
+                if (vComp != 0) return vComp;
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
 
             return list;
         }
@@ -432,20 +541,25 @@ namespace BUGrockLauncher.Services
         {
             var list = new List<ManagedVersionItem>();
             string comMojang = GetComMojangPath();
+            bool comMojangExists = Directory.Exists(comMojang) && !IsSystemMojangLinkedToLauncher(comMojang);
 
-            if (Directory.Exists(comMojang))
+            if (comMojangExists)
             {
                 var activeDir = new DirectoryInfo(comMojang);
-                string activeName = activeVersion != null ? activeVersion.Name : "System Bedrock";
+                var (hasExternalGame, extVerName) = DetectExternalSystemMinecraft(activeVersion);
+
                 var item = new ManagedVersionItem
                 {
-                    Name = $"Active Minecraft ({activeName})",
-                    VersionString = ExtractNumericVersion(activeName),
-                    DisplayType = "System Bedrock (com.mojang)",
+                    Name = hasExternalGame ? $"Active Minecraft ({extVerName})" : "Saved Data Folder (com.mojang)",
+                    VersionString = hasExternalGame ? ExtractNumericVersion(extVerName) : string.Empty,
+                    DisplayType = hasExternalGame
+                        ? "System Bedrock (com.mojang)"
+                        : "⚠️ No game installation detected — Saved data folder only",
                     DirectoryPath = comMojang,
                     CreationDate = activeDir.CreationTime < activeDir.LastWriteTime ? activeDir.CreationTime : activeDir.LastWriteTime,
                     IsActiveOrExternal = true,
-                    IsExtractedDirectory = false
+                    IsExtractedDirectory = false,
+                    IsDataFolderOnly = !hasExternalGame
                 };
                 item.LoadDetails();
                 list.Add(item);
@@ -453,6 +567,21 @@ namespace BUGrockLauncher.Services
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             var candidateDirs = new List<string>();
+            var instances = InstanceManager.Instance.GetInstances();
+
+            foreach (var inst in instances)
+            {
+                if (!string.IsNullOrWhiteSpace(inst.GameDirectory) && Directory.Exists(inst.GameDirectory))
+                {
+                    candidateDirs.Add(inst.GameDirectory);
+                }
+            }
+
+            string instancesDir = Path.Combine(baseDir, "instances");
+            if (Directory.Exists(instancesDir))
+            {
+                candidateDirs.AddRange(Directory.GetDirectories(instancesDir));
+            }
 
             if (Directory.Exists(baseDir))
             {
@@ -469,7 +598,7 @@ namespace BUGrockLauncher.Services
             {
                 foreach (var kv in knownVersions)
                 {
-                    if (kv.IsInstalled && !string.IsNullOrEmpty(kv.GameDirectory) && Directory.Exists(kv.GameDirectory))
+                    if (!kv.IsExternal && kv.IsInstalled && !string.IsNullOrEmpty(kv.GameDirectory) && Directory.Exists(kv.GameDirectory))
                     {
                         candidateDirs.Add(kv.GameDirectory);
                     }
@@ -477,33 +606,40 @@ namespace BUGrockLauncher.Services
             }
 
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (Directory.Exists(comMojang)) visited.Add(comMojang);
+            if (comMojangExists) visited.Add(Path.GetFullPath(comMojang));
 
             foreach (var dir in candidateDirs.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 if (dir.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) != -1) continue;
-                if (!visited.Add(dir)) continue;
+                if (!visited.Add(Path.GetFullPath(dir))) continue;
 
                 var di = new DirectoryInfo(dir);
-                string dirName = di.Name;
-                string verNumber = ExtractNumericVersion(dirName);
+                var instInfo = instances.FirstOrDefault(i => string.Equals(Path.GetFullPath(i.GameDirectory), Path.GetFullPath(dir), StringComparison.OrdinalIgnoreCase));
+                string dirName = instInfo != null && !string.IsNullOrWhiteSpace(instInfo.Name) ? instInfo.Name : di.Name;
+                string verNumber = instInfo != null && !string.IsNullOrWhiteSpace(instInfo.VersionNumber) ? instInfo.VersionNumber : ExtractNumericVersion(dirName);
                 if (string.IsNullOrEmpty(verNumber)) verNumber = dirName;
+
+                string displayName = (!string.Equals(dirName, verNumber, StringComparison.OrdinalIgnoreCase) && !dirName.Contains(verNumber))
+                    ? $"{dirName} ({verNumber})"
+                    : dirName;
 
                 var item = new ManagedVersionItem
                 {
-                    Name = dirName,
+                    Name = displayName,
                     VersionString = verNumber,
-                    DisplayType = "Extracted Appx Version",
+                    DisplayType = "Portable Launcher Instance",
                     DirectoryPath = dir,
-                    CreationDate = di.CreationTime,
+                    CreationDate = di.CreationTime < di.LastWriteTime ? di.CreationTime : di.LastWriteTime,
                     IsActiveOrExternal = false,
-                    IsExtractedDirectory = true
+                    IsExtractedDirectory = true,
+                    IsDataFolderOnly = false
                 };
                 item.LoadDetails();
                 list.Add(item);
             }
 
             list.Sort((a, b) => {
+                if (a.IsDataFolderOnly != b.IsDataFolderOnly) return a.IsDataFolderOnly ? 1 : -1;
                 if (a.IsActiveOrExternal != b.IsActiveOrExternal) return a.IsActiveOrExternal ? -1 : 1;
                 int vComp = VersionComparerHelper.CompareVersionStrings(b.VersionString, a.VersionString);
                 if (vComp != 0) return vComp;

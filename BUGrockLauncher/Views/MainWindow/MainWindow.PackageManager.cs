@@ -130,27 +130,13 @@ namespace BUGrockLauncher {
                         return;
                     }
 
-                    if (v.IsInstance && !string.IsNullOrEmpty(v.InstanceId)) {
-                        var inst = InstanceManager.Instance.GetInstanceById(v.InstanceId);
-                        if (inst != null) {
-                            Trace.WriteLine("Applying data isolation for instance: " + inst.Name);
-                            InstanceManager.Instance.ApplyDataIsolation(inst, v.GamePackageFamily);
-                        }
-                    }
+                    string gameDir = Path.GetFullPath(v.GameDirectory);
 
-                    v.StateChangeInfo = new VersionStateChangeInfo(VersionState.MovingData);
-                    UpdateHeroProgress("Restoring Minecraft worlds...", 100, isIndeterminate: true);
-                    if (!MoveMinecraftData(v.GamePackageFamily, v.PackageType)) {
-                        Trace.WriteLine("Data restore error, aborting launch");
-                        v.StateChangeInfo = null;
-                        _hasLaunchTask = false;
-                        HideHeroProgress();
-                        return;
-                    }
+                    // Detach any active system junctions before package re-registration so Windows PackageManager never touches portable instance folders
+                    InstanceManager.Instance.DetachSystemJunctionsForPackageFamily(v.GamePackageFamily);
+
                     v.StateChangeInfo = new VersionStateChangeInfo(VersionState.Registering);
                     UpdateHeroProgress("Registering package...", 100, isIndeterminate: true);
-                    string gameDir = Path.GetFullPath(v.GameDirectory);
-                    AddonManagerService.EnsureDefaultSkinPacksInstalled(gameDir);
                     try {
                         await ReRegisterPackage(v.GamePackageFamily, gameDir, v);
                     } catch (Exception e) {
@@ -160,6 +146,26 @@ namespace BUGrockLauncher {
                         v.StateChangeInfo = null;
                         HideHeroProgress();
                         return;
+                    }
+
+                    // Bind portable Directory Junctions inside the launcher folder (<instance>\data\com.mojang & <instance>\data\gdk)
+                    v.StateChangeInfo = new VersionStateChangeInfo(VersionState.MovingData);
+                    UpdateHeroProgress("Binding portable game data folder...", 100, isIndeterminate: true);
+                    var portableInst = InstanceManager.Instance.ApplyPortableIsolationForDirectory(
+                        gameDir,
+                        !string.IsNullOrWhiteSpace(v.CustomInstanceName) ? v.CustomInstanceName : v.Name,
+                        v.Name,
+                        v.PackageType,
+                        v.VersionType,
+                        v.GamePackageFamily);
+                    v.DataDirectory = portableInst.DataDirectory;
+
+                    AddonManagerService.EnsureDefaultSkinPacksInstalled(gameDir);
+
+                    if (UserPrefs.FpsUnlockerEnabled) {
+                        try {
+                            FpsUnlockerHelper.ApplyFpsUnlock(true, UserPrefs.MaxFramerate);
+                        } catch { }
                     }
                     v.StateChangeInfo = new VersionStateChangeInfo(VersionState.Launching);
                     UpdateHeroProgress("Launching Minecraft...", 100, isIndeterminate: true);
@@ -296,9 +302,7 @@ namespace BUGrockLauncher {
         }
 
         private string GetBackupMinecraftDataDir() {
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string tmpDir = Path.Combine(localAppData, "TmpMinecraftLocalState");
-            return tmpDir;
+            return Path.Combine(InstanceManager.Instance.BackupsDirectory, "TmpMinecraftLocalState");
         }
 
         private string GetMinecraftUWPRootDir(string packageFamily) {
@@ -660,8 +664,9 @@ namespace BUGrockLauncher {
             Trace.WriteLine("Download start for instance: " + chosenName);
             Task.Run(async () => {
                 string dlExt = (v.PackageType == PackageType.UWP ? ".Appx" : ".msixvc");
-                string parentDir = Path.GetDirectoryName(chosenDir) ?? InstanceManager.Instance.InstancesDirectory;
-                string dlPath = Path.Combine(parentDir, safeCleanName + dlExt);
+                string packagesDir = InstanceManager.Instance.PackagesDirectory;
+                Directory.CreateDirectory(packagesDir);
+                string dlPath = Path.Combine(packagesDir, safeCleanName + dlExt);
 
                 VersionDownloader downloader = _anonVersionDownloader;
                 if (v.VersionType == VersionType.Beta) {
@@ -894,7 +899,8 @@ namespace BUGrockLauncher {
 
                     string safeInstanceName = InstanceManager.SanitizeInstanceName(v.CustomInstanceName ?? v.Name);
                     string ext = targetVer.PackageType == PackageType.UWP ? ".appx" : ".msixvc";
-                    string dlPath = Path.Combine(InstanceManager.Instance.InstancesDirectory, $"{safeInstanceName}_{targetVersionName}{ext}");
+                    Directory.CreateDirectory(InstanceManager.Instance.PackagesDirectory);
+                    string dlPath = Path.Combine(InstanceManager.Instance.PackagesDirectory, $"{safeInstanceName}_{targetVersionName}{ext}");
 
                     var downloader = targetVer.VersionType == VersionType.Beta ? _userVersionDownloader : _anonVersionDownloader;
                     VersionDownloader.DownloadProgress dlProgress = (cur, tot) => {
@@ -917,11 +923,21 @@ namespace BUGrockLauncher {
                     v.StateChangeInfo = new VersionStateChangeInfo(VersionState.Extracting);
                     UpdateHeroProgress("Upgrading game binaries (preserving data)...", 100, isIndeterminate: true);
 
-                    string localDataDir = Path.Combine(v.GameDirectory, "data");
-                    string tempBackupData = Path.Combine(Path.GetTempPath(), "BUGrock_Upgrade_Data_" + Guid.NewGuid().ToString("N"));
-                    bool hadData = Directory.Exists(localDataDir);
-                    if (hadData) {
-                        Directory.Move(localDataDir, tempBackupData);
+                    InstanceManager.Instance.DetachSystemJunctionsForDirectory(v.GameDirectory);
+                    InstanceManager.RemoveInternalJunctions(v.GameDirectory);
+
+                    string localMojangDir = Path.Combine(v.GameDirectory, "data", "com.mojang");
+                    string localGdkDir = Path.Combine(v.GameDirectory, "data", "gdk");
+                    string tempBackupRoot = Path.Combine(InstanceManager.Instance.BackupsDirectory, ".upgrade_tmp_" + Guid.NewGuid().ToString("N"));
+                    string tempBackupMojang = Path.Combine(tempBackupRoot, "com.mojang");
+                    string tempBackupGdk = Path.Combine(tempBackupRoot, "gdk");
+
+                    bool hadMojang = Directory.Exists(localMojangDir);
+                    bool hadGdk = Directory.Exists(localGdkDir);
+                    if (hadMojang || hadGdk) {
+                        Directory.CreateDirectory(tempBackupRoot);
+                        if (hadMojang) Directory.Move(localMojangDir, tempBackupMojang);
+                        if (hadGdk) Directory.Move(localGdkDir, tempBackupGdk);
                     }
 
                     bool extractSuccess = false;
@@ -931,9 +947,18 @@ namespace BUGrockLauncher {
                         extractSuccess = await ExtractMsixvc(dlPath, v.GameDirectory, v, isPreview: targetVer.VersionType == VersionType.Preview, cancellationToken: cancelSource.Token);
                     }
 
-                    if (hadData) {
-                        if (Directory.Exists(localDataDir)) Directory.Delete(localDataDir, true);
-                        Directory.Move(tempBackupData, localDataDir);
+                    if (hadMojang || hadGdk) {
+                        Directory.CreateDirectory(Path.Combine(v.GameDirectory, "data"));
+                        if (hadMojang) {
+                            if (Directory.Exists(localMojangDir)) Directory.Delete(localMojangDir, true);
+                            Directory.Move(tempBackupMojang, localMojangDir);
+                        }
+                        if (hadGdk) {
+                            if (Directory.Exists(localGdkDir)) Directory.Delete(localGdkDir, true);
+                            Directory.Move(tempBackupGdk, localGdkDir);
+                            InstanceManager.EnsureInternalGdkJunctions(v.GameDirectory, localMojangDir);
+                        }
+                        try { if (Directory.Exists(tempBackupRoot)) Directory.Delete(tempBackupRoot, true); } catch { }
                     }
 
                     if (extractSuccess) {
@@ -997,6 +1022,18 @@ namespace BUGrockLauncher {
                     });
                     if (!confirmed) return false;
 
+                    InstanceManager.Instance.DetachSystemJunctionsForDirectory(v.GameDirectory);
+                    try {
+                        foreach (var pkg in new PackageManager().FindPackages(v.GamePackageFamily)) {
+                            string location = GetPackagePath(pkg);
+                            if (string.IsNullOrEmpty(location) || string.Equals(Path.GetFullPath(location), Path.GetFullPath(v.GameDirectory), StringComparison.OrdinalIgnoreCase)) {
+                                await RemovePackage(pkg, v.GamePackageFamily, v, skipBackup: true);
+                            }
+                        }
+                    } catch (Exception unregEx) {
+                        Trace.WriteLine("Instance unregister warning: " + unregEx.Message);
+                    }
+
                     InstanceManager.Instance.DeleteInstance(v.InstanceId!, true);
                     Dispatcher.Invoke(() => {
                         _versions.Remove(v);
@@ -1033,6 +1070,8 @@ namespace BUGrockLauncher {
                 }
                 Trace.WriteLine("Cleaning up game files for version " + v.DisplayName);
                 v.StateChangeInfo = new VersionStateChangeInfo(VersionState.CleaningUp);
+                InstanceManager.Instance.DetachSystemJunctionsForDirectory(v.GameDirectory);
+                InstanceManager.RemoveInternalJunctions(v.GameDirectory);
                 try {
                     // Use the \\?\ prefix to support long paths
                     Directory.Delete(@"\\?\" + Path.GetFullPath(v.GameDirectory), true);

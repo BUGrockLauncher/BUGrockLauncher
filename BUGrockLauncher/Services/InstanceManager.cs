@@ -32,6 +32,7 @@ namespace BUGrockLauncher.Services
         public static InstanceManager Instance => _instance ??= new InstanceManager();
 
         public string InstancesDirectory { get; }
+        public string PackagesDirectory { get; }
         public string BackupsDirectory { get; }
         public string InstancesJsonPath { get; }
 
@@ -42,12 +43,14 @@ namespace BUGrockLauncher.Services
         {
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             InstancesDirectory = Path.Combine(baseDir, "instances");
+            PackagesDirectory = Path.Combine(baseDir, "packages");
             BackupsDirectory = Path.Combine(baseDir, "Backups");
             InstancesJsonPath = Path.Combine(InstancesDirectory, "instances.json");
 
             try
             {
                 if (!Directory.Exists(InstancesDirectory)) Directory.CreateDirectory(InstancesDirectory);
+                if (!Directory.Exists(PackagesDirectory)) Directory.CreateDirectory(PackagesDirectory);
                 if (!Directory.Exists(BackupsDirectory)) Directory.CreateDirectory(BackupsDirectory);
             }
             catch (Exception ex)
@@ -222,11 +225,21 @@ namespace BUGrockLauncher.Services
 
             await Task.Run(() =>
             {
-                CopyDirectoryRecursive(source.GameDirectory, newGameDir, progressCallback);
+                RemoveInternalJunctions(source.GameDirectory);
+                try
+                {
+                    CopyDirectoryRecursive(source.GameDirectory, newGameDir, progressCallback);
+                }
+                finally
+                {
+                    EnsureInternalGdkJunctions(source.GameDirectory, source.DataDirectory);
+                }
             });
 
             lock (_lock)
             {
+                string clonedDataDir = Path.Combine(newGameDir, "data", "com.mojang");
+                EnsureInternalGdkJunctions(newGameDir, clonedDataDir);
                 var newInstance = new InstanceInfo
                 {
                     Id = Guid.NewGuid().ToString("N"),
@@ -235,7 +248,7 @@ namespace BUGrockLauncher.Services
                     PackageType = source.PackageType,
                     VersionType = source.VersionType,
                     GameDirectory = Path.GetFullPath(newGameDir),
-                    DataDirectory = Path.Combine(newGameDir, "data", "com.mojang"),
+                    DataDirectory = clonedDataDir,
                     AppxFilePath = source.AppxFilePath,
                     CreatedDate = DateTime.Now,
                     LastPlayedDate = DateTime.MinValue
@@ -258,6 +271,8 @@ namespace BUGrockLauncher.Services
                 {
                     try
                     {
+                        DetachSystemJunctionsForDirectory(instance.GameDirectory);
+                        RemoveInternalJunctions(instance.GameDirectory);
                         Directory.Delete(instance.GameDirectory, true);
                     }
                     catch (Exception ex)
@@ -300,11 +315,194 @@ namespace BUGrockLauncher.Services
             await Task.Run(() =>
             {
                 if (File.Exists(zipFilePath)) File.Delete(zipFilePath);
-                ZipFile.CreateFromDirectory(instance.GameDirectory, zipFilePath, CompressionLevel.Optimal, false);
+                RemoveInternalJunctions(instance.GameDirectory);
+                try
+                {
+                    ZipFile.CreateFromDirectory(instance.GameDirectory, zipFilePath, CompressionLevel.Optimal, false);
+                }
+                finally
+                {
+                    EnsureInternalGdkJunctions(instance.GameDirectory, instance.DataDirectory);
+                }
             });
 
             progressCallback?.Invoke("Backup complete!", 100);
             return zipFilePath;
+        }
+
+        public void DetachSystemJunctionsForPackageFamily(string packageFamily)
+        {
+            try
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+
+                string uwpMojang = Path.Combine(localAppData, "Packages", packageFamily, "LocalState", "games", "com.mojang");
+                if (JunctionHelper.IsJunction(uwpMojang))
+                {
+                    JunctionHelper.RemoveJunction(uwpMojang);
+                }
+
+                string infix = packageFamily == MinecraftPackageFamilies.MINECRAFT_PREVIEW ? "Minecraft Bedrock Preview" : "Minecraft Bedrock";
+                string gdkRoot = Path.Combine(appData, infix);
+                if (JunctionHelper.IsJunction(gdkRoot))
+                {
+                    JunctionHelper.RemoveJunction(gdkRoot);
+                }
+                else if (Directory.Exists(gdkRoot))
+                {
+                    string gdkBase = Path.Combine(gdkRoot, "games", "com.mojang");
+                    if (JunctionHelper.IsJunction(gdkBase)) JunctionHelper.RemoveJunction(gdkBase);
+
+                    string usersDir = Path.Combine(gdkRoot, "Users");
+                    if (Directory.Exists(usersDir))
+                    {
+                        foreach (var u in Directory.GetDirectories(usersDir))
+                        {
+                            string uMojang = Path.Combine(u, "games", "com.mojang");
+                            if (JunctionHelper.IsJunction(uMojang)) JunctionHelper.RemoveJunction(uMojang);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("DetachSystemJunctionsForPackageFamily error: " + ex.Message);
+            }
+        }
+
+        public void DetachSystemJunctionsForDirectory(string gameDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(gameDirectory)) return;
+            try
+            {
+                string fullGameDir = Path.GetFullPath(gameDirectory)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+
+                foreach (string family in new[] { MinecraftPackageFamilies.MINECRAFT, MinecraftPackageFamilies.MINECRAFT_PREVIEW })
+                {
+                    string uwpMojang = Path.Combine(localAppData, "Packages", family, "LocalState", "games", "com.mojang");
+                    string? uwpTarget = JunctionHelper.GetJunctionTarget(uwpMojang);
+                    if (!string.IsNullOrEmpty(uwpTarget) &&
+                        (uwpTarget + Path.DirectorySeparatorChar).StartsWith(fullGameDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        JunctionHelper.RemoveJunction(uwpMojang);
+                    }
+                }
+
+                foreach (string infix in new[] { "Minecraft Bedrock", "Minecraft Bedrock Preview" })
+                {
+                    string gdkRoot = Path.Combine(appData, infix);
+                    string? gdkTarget = JunctionHelper.GetJunctionTarget(gdkRoot);
+                    if (!string.IsNullOrEmpty(gdkTarget) &&
+                        (gdkTarget + Path.DirectorySeparatorChar).StartsWith(fullGameDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        JunctionHelper.RemoveJunction(gdkRoot);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("DetachSystemJunctionsForDirectory error: " + ex.Message);
+            }
+        }
+
+        public static void RemoveInternalJunctions(string gameDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(gameDirectory)) return;
+            try
+            {
+                string portableGdk = Path.Combine(gameDirectory, "data", "gdk");
+                if (!Directory.Exists(portableGdk)) return;
+
+                string baseMojang = Path.Combine(portableGdk, "games", "com.mojang");
+                if (JunctionHelper.IsJunction(baseMojang)) JunctionHelper.RemoveJunction(baseMojang);
+
+                string usersDir = Path.Combine(portableGdk, "Users");
+                if (Directory.Exists(usersDir))
+                {
+                    foreach (var userDir in Directory.GetDirectories(usersDir))
+                    {
+                        string userMojang = Path.Combine(userDir, "games", "com.mojang");
+                        if (JunctionHelper.IsJunction(userMojang)) JunctionHelper.RemoveJunction(userMojang);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("RemoveInternalJunctions error: " + ex.Message);
+            }
+        }
+
+        public static void EnsureInternalGdkJunctions(string gameDirectory, string? canonicalComMojang = null)
+        {
+            if (string.IsNullOrWhiteSpace(gameDirectory)) return;
+            try
+            {
+                string comMojang = string.IsNullOrWhiteSpace(canonicalComMojang)
+                    ? Path.Combine(gameDirectory, "data", "com.mojang")
+                    : canonicalComMojang;
+                Directory.CreateDirectory(comMojang);
+
+                string portableGdk = Path.Combine(gameDirectory, "data", "gdk");
+                if (!Directory.Exists(portableGdk)) return;
+
+                LinkMojangFolderToCanonical(Path.Combine(portableGdk, "games", "com.mojang"), comMojang);
+                LinkMojangFolderToCanonical(Path.Combine(portableGdk, "Users", "Shared", "games", "com.mojang"), comMojang);
+
+                string usersDir = Path.Combine(portableGdk, "Users");
+                if (Directory.Exists(usersDir))
+                {
+                    foreach (var userDir in Directory.GetDirectories(usersDir))
+                    {
+                        if (Path.GetFileName(userDir).Equals("Shared", StringComparison.OrdinalIgnoreCase)) continue;
+                        LinkMojangFolderToCanonical(Path.Combine(userDir, "games", "com.mojang"), comMojang);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("EnsureInternalGdkJunctions error: " + ex.Message);
+            }
+        }
+
+        private static void LinkMojangFolderToCanonical(string linkPath, string canonicalComMojang)
+        {
+            if (JunctionHelper.IsJunction(linkPath))
+            {
+                JunctionHelper.CreateJunction(linkPath, canonicalComMojang);
+                return;
+            }
+
+            if (Directory.Exists(linkPath))
+            {
+                // Merge any newly written files (e.g. from first Xbox sign-in) into canonical com.mojang before linking
+                MergeDirectoryRecursive(linkPath, canonicalComMojang);
+                try
+                {
+                    Directory.Delete(linkPath, true);
+                }
+                catch { }
+            }
+
+            JunctionHelper.CreateJunction(linkPath, canonicalComMojang);
+        }
+
+        public InstanceInfo ApplyPortableIsolationForDirectory(
+            string gameDirectory,
+            string displayName,
+            string versionNumber,
+            PackageType packageType,
+            VersionType versionType,
+            string packageFamily)
+        {
+            var inst = GetInstanceByGameDir(gameDirectory)
+                       ?? CreateInstance(displayName, versionNumber, packageType, versionType, gameDirectory);
+            ApplyDataIsolation(inst, packageFamily);
+            return inst;
         }
 
         public bool ApplyDataIsolation(InstanceInfo instance, string packageFamily)
@@ -316,71 +514,83 @@ namespace BUGrockLauncher.Services
                     instance.DataDirectory = Path.Combine(instance.GameDirectory, "data", "com.mojang");
                 }
 
-                if (!Directory.Exists(instance.DataDirectory))
+                Directory.CreateDirectory(instance.DataDirectory);
+
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+
+                if (instance.PackageType == PackageType.UWP)
                 {
-                    Directory.CreateDirectory(instance.DataDirectory);
+                    string dataRoot = Path.Combine(instance.GameDirectory, "data");
+                    JunctionHelper.GrantAppContainerAccess(instance.GameDirectory);
+                    JunctionHelper.GrantAppContainerAccess(dataRoot);
+                    JunctionHelper.GrantAppContainerAccess(instance.DataDirectory);
+
+                    string uwpMojang = Path.Combine(localAppData, "Packages", packageFamily, "LocalState", "games", "com.mojang");
+                    ReplaceSystemFolderWithPortableJunction(uwpMojang, instance.DataDirectory, grantAppContainer: true, seedIfInstanceEmpty: true);
                 }
-
-                var targetPaths = GetMinecraftActiveDataPaths(packageFamily, instance.PackageType);
-
-                foreach (var targetMojang in targetPaths)
+                else
                 {
-                    try
-                    {
-                        if (JunctionHelper.IsJunction(targetMojang))
-                        {
-                            JunctionHelper.RemoveJunction(targetMojang);
-                            JunctionHelper.CreateJunction(targetMojang, instance.DataDirectory);
-                        }
-                        else if (Directory.Exists(targetMojang))
-                        {
-                            // If normal folder exists, check if instance data is empty
-                            bool instanceEmpty = !Directory.EnumerateFileSystemEntries(instance.DataDirectory).Any();
-                            bool targetHasData = Directory.EnumerateFileSystemEntries(targetMojang).Any();
-                            if (targetHasData)
-                            {
-                                if (instanceEmpty)
-                                {
-                                    // Seed initial instance data from existing folder
-                                    Trace.WriteLine($"Seeding instance data from {targetMojang} to {instance.DataDirectory}");
-                                    CopyDirectoryRecursive(targetMojang, instance.DataDirectory);
-                                }
-                                else
-                                {
-                                    // Preserve pre-existing un-isolated system data in BackupsDirectory before replacing with junction
-                                    string systemDataFolder = Path.Combine(BackupsDirectory, "SystemData");
-                                    if (!Directory.Exists(systemDataFolder)) Directory.CreateDirectory(systemDataFolder);
-                                    string backupFolder = Path.Combine(systemDataFolder, $"SystemData_Backup_{DateTime.Now:yyyy-MM-dd_HH-mm-ss_fff}");
-                                    Trace.WriteLine($"Backing up existing system data from {targetMojang} to {backupFolder}");
-                                    CopyDirectoryRecursive(targetMojang, backupFolder);
-                                }
-                            }
+                    string infix = packageFamily == MinecraftPackageFamilies.MINECRAFT_PREVIEW ? "Minecraft Bedrock Preview" : "Minecraft Bedrock";
+                    string systemGdkRoot = Path.Combine(appData, infix);
+                    string portableGdkRoot = Path.Combine(instance.GameDirectory, "data", "gdk");
+                    Directory.CreateDirectory(portableGdkRoot);
 
-                            // Delete normal folder and replace with junction
-                            try
+                    // Ensure portable GDK root redirects all com.mojang locations to instance.DataDirectory
+                    EnsureInternalGdkJunctions(instance.GameDirectory, instance.DataDirectory);
+
+                    // Redirect the entire %AppData%\Minecraft Bedrock folder into instances\<name>\data\gdk
+                    if (JunctionHelper.IsJunction(systemGdkRoot))
+                    {
+                        JunctionHelper.CreateJunction(systemGdkRoot, portableGdkRoot);
+                    }
+                    else if (Directory.Exists(systemGdkRoot))
+                    {
+                        // Clean up any legacy nested junctions inside systemGdkRoot before backing up / removing it
+                        string legacyBase = Path.Combine(systemGdkRoot, "games", "com.mojang");
+                        if (JunctionHelper.IsJunction(legacyBase)) JunctionHelper.RemoveJunction(legacyBase);
+                        string legacyUsers = Path.Combine(systemGdkRoot, "Users");
+                        if (Directory.Exists(legacyUsers))
+                        {
+                            foreach (var u in Directory.GetDirectories(legacyUsers))
                             {
-                                Directory.Delete(targetMojang, true);
-                                JunctionHelper.CreateJunction(targetMojang, instance.DataDirectory);
+                                string uMojang = Path.Combine(u, "games", "com.mojang");
+                                if (JunctionHelper.IsJunction(uMojang)) JunctionHelper.RemoveJunction(uMojang);
                             }
-                            catch (Exception ex)
-                            {
-                                Trace.WriteLine("Fallback to direct data sync: " + ex.Message);
-                                CopyDirectoryRecursive(instance.DataDirectory, targetMojang);
-                            }
+                        }
+
+                        if (Directory.EnumerateFileSystemEntries(systemGdkRoot).Any())
+                        {
+                            string systemDataFolder = Path.Combine(BackupsDirectory, "SystemData");
+                            Directory.CreateDirectory(systemDataFolder);
+                            string backupFolder = Path.Combine(systemDataFolder, $"SystemData_GDK_Backup_{DateTime.Now:yyyy-MM-dd_HH-mm-ss_fff}");
+                            Trace.WriteLine($"Backing up pre-existing system GDK folder from {systemGdkRoot} to {backupFolder}");
+                            CopyDirectoryRecursive(systemGdkRoot, backupFolder);
+                        }
+
+                        try
+                        {
+                            Directory.Delete(systemGdkRoot, true);
+                        }
+                        catch (Exception delEx)
+                        {
+                            Trace.WriteLine("Could not replace system GDK root directly, falling back to nested junctions: " + delEx.Message);
+                        }
+
+                        if (!Directory.Exists(systemGdkRoot))
+                        {
+                            JunctionHelper.CreateJunction(systemGdkRoot, portableGdkRoot);
                         }
                         else
                         {
-                            string? parent = Path.GetDirectoryName(targetMojang);
-                            if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
-                            {
-                                Directory.CreateDirectory(parent);
-                            }
-                            JunctionHelper.CreateJunction(targetMojang, instance.DataDirectory);
+                            // Fallback if a background process held a lock on systemGdkRoot itself
+                            ReplaceSystemFolderWithPortableJunction(Path.Combine(systemGdkRoot, "games", "com.mojang"), instance.DataDirectory, false, false);
+                            ReplaceSystemFolderWithPortableJunction(Path.Combine(systemGdkRoot, "Users", "Shared", "games", "com.mojang"), instance.DataDirectory, false, false);
                         }
                     }
-                    catch (Exception ex)
+                    else
                     {
-                        Trace.WriteLine($"Error applying isolation for path {targetMojang}: {ex.Message}");
+                        JunctionHelper.CreateJunction(systemGdkRoot, portableGdkRoot);
                     }
                 }
 
@@ -395,35 +605,59 @@ namespace BUGrockLauncher.Services
             }
         }
 
-        private List<string> GetMinecraftActiveDataPaths(string packageFamily, PackageType packageType)
+        private void ReplaceSystemFolderWithPortableJunction(string targetPath, string portableTarget, bool grantAppContainer, bool seedIfInstanceEmpty)
         {
-            var results = new List<string>();
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-
-            if (packageType == PackageType.UWP)
+            try
             {
-                string uwpData = Path.Combine(localAppData, "Packages", packageFamily, "LocalState", "games", "com.mojang");
-                results.Add(uwpData);
-            }
-            else
-            {
-                string infix = packageFamily == MinecraftPackageFamilies.MINECRAFT_PREVIEW ? "Minecraft Bedrock Preview" : "Minecraft Bedrock";
-                string gdkRoot = Path.Combine(appData, infix);
-                string gdkBaseData = Path.Combine(gdkRoot, "games", "com.mojang");
-                results.Add(gdkBaseData);
-
-                string usersDir = Path.Combine(gdkRoot, "Users");
-                if (Directory.Exists(usersDir))
+                if (JunctionHelper.IsJunction(targetPath))
                 {
-                    foreach (var userDir in Directory.GetDirectories(usersDir))
-                    {
-                        results.Add(Path.Combine(userDir, "games", "com.mojang"));
-                    }
+                    JunctionHelper.CreateJunction(targetPath, portableTarget, grantAppContainer);
+                    return;
                 }
-            }
 
-            return results;
+                if (Directory.Exists(targetPath))
+                {
+                    bool instanceEmpty = !Directory.EnumerateFileSystemEntries(portableTarget).Any();
+                    bool targetHasData = Directory.EnumerateFileSystemEntries(targetPath).Any();
+                    if (targetHasData)
+                    {
+                        if (seedIfInstanceEmpty && instanceEmpty)
+                        {
+                            Trace.WriteLine($"Seeding portable data from {targetPath} to {portableTarget}");
+                            CopyDirectoryRecursive(targetPath, portableTarget);
+                        }
+                        else
+                        {
+                            string systemDataFolder = Path.Combine(BackupsDirectory, "SystemData");
+                            Directory.CreateDirectory(systemDataFolder);
+                            string backupFolder = Path.Combine(systemDataFolder, $"SystemData_Backup_{DateTime.Now:yyyy-MM-dd_HH-mm-ss_fff}");
+                            Trace.WriteLine($"Backing up existing system data from {targetPath} to {backupFolder}");
+                            CopyDirectoryRecursive(targetPath, backupFolder);
+                        }
+                    }
+
+                    Directory.Delete(targetPath, true);
+                }
+
+                JunctionHelper.CreateJunction(targetPath, portableTarget, grantAppContainer);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"ReplaceSystemFolderWithPortableJunction error ({targetPath}): {ex.Message}");
+            }
+        }
+
+        private static void MergeDirectoryRecursive(string sourceDir, string targetDir)
+        {
+            Directory.CreateDirectory(targetDir);
+            foreach (string file in Directory.GetFiles(sourceDir, "*.*", SearchOption.AllDirectories))
+            {
+                string rel = Path.GetRelativePath(sourceDir, file);
+                string dest = Path.Combine(targetDir, rel);
+                string? destFolder = Path.GetDirectoryName(dest);
+                if (!string.IsNullOrEmpty(destFolder)) Directory.CreateDirectory(destFolder);
+                File.Copy(file, dest, overwrite: true);
+            }
         }
 
         private void DetectLegacyAndFolderInstances()

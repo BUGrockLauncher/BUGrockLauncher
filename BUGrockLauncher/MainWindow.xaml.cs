@@ -27,8 +27,8 @@ namespace BUGrockLauncher {
     public partial class MainWindow : Window, ICommonVersionCommands {
         private const string GDK_SHIM_NAME = @"GDKLaunchShim.exe";
         private const string GDK_DECRYPT_HELPER_NAME = @"GDKDecryptHelper.exe";
-        private static readonly string PREFS_PATH = @"preferences.json";
-        private static readonly string IMPORTED_VERSIONS_PATH = @"imported_versions";
+        private static readonly string PREFS_PATH = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "preferences.json");
+        private static readonly string IMPORTED_VERSIONS_PATH = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "imported_versions");
         private static string VERSIONS_API_UWP => AppConfig.VersionsApiUwp;
         private static string VERSIONS_API_GDK => AppConfig.VersionsApiGdk;
 
@@ -66,7 +66,14 @@ namespace BUGrockLauncher {
 
             var versionsApiUWP = (!string.IsNullOrWhiteSpace(UserPrefs.VersionsApiUWP) && !UserPrefs.VersionsApiUWP.Contains("BUGrockLauncher/BUGrockLauncher")) ? UserPrefs.VersionsApiUWP : VERSIONS_API_UWP;
             var versionsApiGDK = !string.IsNullOrWhiteSpace(UserPrefs.VersionsApiGDK) ? UserPrefs.VersionsApiGDK : VERSIONS_API_GDK;
-            _versions = new VersionList("versions_uwp.json", IMPORTED_VERSIONS_PATH, versionsApiUWP, this, VersionEntryPropertyChanged, "versions_gdk.json", versionsApiGDK);
+            _versions = new VersionList(
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "versions_uwp.json"),
+                IMPORTED_VERSIONS_PATH,
+                versionsApiUWP,
+                this,
+                VersionEntryPropertyChanged,
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "versions_gdk.json"),
+                versionsApiGDK);
 
             AnimationHelper.IsLowPerformanceMode = (UserPrefs.WebPerformanceMode == "Low");
             if (AnimationHelper.IsLowPerformanceMode) {
@@ -588,18 +595,19 @@ namespace BUGrockLauncher {
         }
 
         private void OpenLogFile() {
-            if (!File.Exists(@"Log.txt")) {
+            string logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Log.txt");
+            if (!File.Exists(logPath)) {
                 ThemedMessageBox.Show("Log file not found", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             } else {
                 Process.Start(new ProcessStartInfo {
-                    FileName = @"Log.txt",
+                    FileName = logPath,
                     UseShellExecute = true
                 });
             }
         }
 
         private void OpenDataDirectory() {
-            Process.Start(@"explorer.exe", Directory.GetCurrentDirectory());
+            Process.Start("explorer.exe", $"\"{AppDomain.CurrentDomain.BaseDirectory}\"");
         }
 
         private void UninstallAllManagedVersions() {

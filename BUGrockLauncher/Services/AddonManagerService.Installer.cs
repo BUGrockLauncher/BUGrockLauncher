@@ -82,20 +82,27 @@ namespace BUGrockLauncher.Services
                 }
                 else
                 {
-                    // Target is extracted launcher version folder
+                    // Target is portable launcher instance / extracted version: install straight into its isolated data\com.mojang
                     string versionDir = target.DirectoryPath;
-                    string dataDir = Path.Combine(versionDir, "data");
-                    if (!Directory.Exists(dataDir))
-                    {
-                        Directory.CreateDirectory(dataDir);
-                    }
+                    string portableMojang = Path.Combine(versionDir, "data", "com.mojang");
+                    Directory.CreateDirectory(portableMojang);
 
-                    if (ext == ".mcaddon")
+                    if (ext == ".mcworld")
                     {
-                        return InstallMcAddonToExtractedData(addon.FilePath, dataDir, safePackName, addon.DisplayName, progressCallback);
+                        string worldsDir = Path.Combine(portableMojang, "minecraftWorlds");
+                        Directory.CreateDirectory(worldsDir);
+                        string destDir = Path.Combine(worldsDir, safePackName);
+                        ExtractArchiveToDirectory(addon.FilePath, destDir, progressCallback);
+                        return (true, $"World '{addon.DisplayName}' installed into '{target.Name}' portable worlds!");
                     }
-
-                    return InstallPackOrZipToExtractedData(addon, dataDir, safePackName, progressCallback);
+                    else if (ext == ".mcaddon")
+                    {
+                        return InstallMcAddonToMojang(addon.FilePath, portableMojang, safePackName, addon.DisplayName, progressCallback);
+                    }
+                    else
+                    {
+                        return InstallPackOrZipToMojang(addon, portableMojang, safePackName, progressCallback);
+                    }
                 }
             }
             catch (Exception ex)
@@ -440,6 +447,11 @@ namespace BUGrockLauncher.Services
                         string dataSkinPacks = Path.Combine(targetVersionDir, "data", "skin_packs", "BUG_Guy_Family");
                         InstallSkinPackToFolder(sourceFolder, sourceMcpack, dataSkinPacks);
 
+                        // 2. Portable com.mojang skin_packs & development_skin_packs inside the instance
+                        string portableMojang = Path.Combine(targetVersionDir, "data", "com.mojang");
+                        InstallSkinPackToFolder(sourceFolder, sourceMcpack, Path.Combine(portableMojang, "skin_packs", "BUG_Guy_Family"));
+                        InstallSkinPackToFolder(sourceFolder, sourceMcpack, Path.Combine(portableMojang, "development_skin_packs", "BUG_Guy_Family"));
+
                         // 2. Top-level skin_packs if directory exists
                         string topSkinPacks = Path.Combine(targetVersionDir, "skin_packs");
                         if (Directory.Exists(topSkinPacks))
@@ -534,36 +546,44 @@ namespace BUGrockLauncher.Services
             {
                 var targetDirs = new List<string>();
 
-                // GDK roaming paths
+                // GDK roaming paths (only if an actual non-junction folder already exists)
                 string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 string gdkRoot = Path.Combine(appData, "Minecraft Bedrock");
-                if (Directory.Exists(gdkRoot))
+                if (Directory.Exists(gdkRoot) && !BUGrockLauncher.Helpers.JunctionHelper.IsJunction(gdkRoot))
                 {
-                    targetDirs.Add(Path.Combine(gdkRoot, "games", "com.mojang", "skin_packs", "BUG_Guy_Family"));
-                    targetDirs.Add(Path.Combine(gdkRoot, "games", "com.mojang", "development_skin_packs", "BUG_Guy_Family"));
+                    string gdkComMojang = Path.Combine(gdkRoot, "games", "com.mojang");
+                    if (Directory.Exists(gdkComMojang) && !BUGrockLauncher.Helpers.JunctionHelper.IsJunction(gdkComMojang))
+                    {
+                        targetDirs.Add(Path.Combine(gdkComMojang, "skin_packs", "BUG_Guy_Family"));
+                        targetDirs.Add(Path.Combine(gdkComMojang, "development_skin_packs", "BUG_Guy_Family"));
+                    }
 
                     string usersDir = Path.Combine(gdkRoot, "Users");
                     if (Directory.Exists(usersDir))
                     {
                         foreach (var userFolder in Directory.GetDirectories(usersDir))
                         {
-                            targetDirs.Add(Path.Combine(userFolder, "games", "com.mojang", "skin_packs", "BUG_Guy_Family"));
-                            targetDirs.Add(Path.Combine(userFolder, "games", "com.mojang", "development_skin_packs", "BUG_Guy_Family"));
+                            string uMojang = Path.Combine(userFolder, "games", "com.mojang");
+                            if (Directory.Exists(uMojang) && !BUGrockLauncher.Helpers.JunctionHelper.IsJunction(uMojang))
+                            {
+                                targetDirs.Add(Path.Combine(uMojang, "skin_packs", "BUG_Guy_Family"));
+                                targetDirs.Add(Path.Combine(uMojang, "development_skin_packs", "BUG_Guy_Family"));
+                            }
                         }
                     }
                 }
 
-                // UWP paths
+                // UWP paths (only if non-junction folder exists)
                 string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 string uwpRoot = Path.Combine(localAppData, "Packages", "Microsoft.MinecraftUWP_8wekyb3d8bbwe", "LocalState", "games", "com.mojang");
-                if (Directory.Exists(uwpRoot))
+                if (Directory.Exists(uwpRoot) && !BUGrockLauncher.Helpers.JunctionHelper.IsJunction(uwpRoot))
                 {
                     targetDirs.Add(Path.Combine(uwpRoot, "skin_packs", "BUG_Guy_Family"));
                     targetDirs.Add(Path.Combine(uwpRoot, "development_skin_packs", "BUG_Guy_Family"));
                 }
 
                 string uwpBetaRoot = Path.Combine(localAppData, "Packages", "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe", "LocalState", "games", "com.mojang");
-                if (Directory.Exists(uwpBetaRoot))
+                if (Directory.Exists(uwpBetaRoot) && !BUGrockLauncher.Helpers.JunctionHelper.IsJunction(uwpBetaRoot))
                 {
                     targetDirs.Add(Path.Combine(uwpBetaRoot, "skin_packs", "BUG_Guy_Family"));
                     targetDirs.Add(Path.Combine(uwpBetaRoot, "development_skin_packs", "BUG_Guy_Family"));

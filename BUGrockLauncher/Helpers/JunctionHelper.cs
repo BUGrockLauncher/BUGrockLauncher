@@ -1,18 +1,20 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 namespace BUGrockLauncher.Helpers
 {
     public static class JunctionHelper
     {
-        public static bool IsJunction(string path)
+        public static bool IsJunction(string? path)
         {
-            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return false;
+            if (string.IsNullOrWhiteSpace(path)) return false;
             try
             {
-                var di = new DirectoryInfo(path);
-                return di.Attributes.HasFlag(FileAttributes.ReparsePoint);
+                var attrs = File.GetAttributes(path);
+                return (attrs & FileAttributes.ReparsePoint) != 0;
             }
             catch
             {
@@ -20,7 +22,80 @@ namespace BUGrockLauncher.Helpers
             }
         }
 
-        public static bool CreateJunction(string junctionPath, string targetPath)
+        public static string? GetJunctionTarget(string? path)
+        {
+            if (!IsJunction(path) || string.IsNullOrWhiteSpace(path)) return null;
+            try
+            {
+                var di = new DirectoryInfo(path);
+                if (!string.IsNullOrWhiteSpace(di.LinkTarget))
+                {
+                    return Path.GetFullPath(di.LinkTarget);
+                }
+                var resolved = di.ResolveLinkTarget(returnFinalTarget: true);
+                return resolved != null ? Path.GetFullPath(resolved.FullName) : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static bool IsPointingInsideLauncher(string? path)
+        {
+            string? target = GetJunctionTarget(path);
+            if (string.IsNullOrWhiteSpace(target)) return false;
+            try
+            {
+                string baseDir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string fullTarget = Path.GetFullPath(target)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                return fullTarget.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void GrantAppContainerAccess(string directoryPath)
+        {
+            if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath)) return;
+            try
+            {
+                var di = new DirectoryInfo(directoryPath);
+                DirectorySecurity security = di.GetAccessControl();
+
+                // S-1-15-2-1 = ALL APPLICATION PACKAGES, S-1-15-2-2 = ALL RESTRICTED APPLICATION PACKAGES
+                foreach (string sidString in new[] { "S-1-15-2-1", "S-1-15-2-2" })
+                {
+                    try
+                    {
+                        var sid = new SecurityIdentifier(sidString);
+                        var rule = new FileSystemAccessRule(
+                            sid,
+                            FileSystemRights.FullControl,
+                            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                            PropagationFlags.None,
+                            AccessControlType.Allow);
+                        security.AddAccessRule(rule);
+                    }
+                    catch (Exception sidEx)
+                    {
+                        Trace.WriteLine($"JunctionHelper: SID {sidString} ACL warning: {sidEx.Message}");
+                    }
+                }
+
+                di.SetAccessControl(security);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("JunctionHelper: GrantAppContainerAccess error: " + ex.Message);
+            }
+        }
+
+        public static bool CreateJunction(string junctionPath, string targetPath, bool grantAppContainerAccess = false)
         {
             try
             {
@@ -34,17 +109,34 @@ namespace BUGrockLauncher.Helpers
                     Directory.CreateDirectory(targetPath);
                 }
 
-                if (Directory.Exists(junctionPath))
+                if (grantAppContainerAccess)
                 {
-                    if (IsJunction(junctionPath))
+                    GrantAppContainerAccess(targetPath);
+                    string? targetParent = Path.GetDirectoryName(targetPath);
+                    if (!string.IsNullOrEmpty(targetParent) && Directory.Exists(targetParent))
                     {
-                        RemoveJunction(junctionPath);
+                        GrantAppContainerAccess(targetParent);
                     }
-                    else
+                }
+
+                if (IsJunction(junctionPath))
+                {
+                    string? currentTarget = GetJunctionTarget(junctionPath);
+                    if (!string.IsNullOrEmpty(currentTarget) &&
+                        string.Equals(
+                            currentTarget.TrimEnd(Path.DirectorySeparatorChar),
+                            targetPath.TrimEnd(Path.DirectorySeparatorChar),
+                            StringComparison.OrdinalIgnoreCase) &&
+                        Directory.Exists(junctionPath))
                     {
-                        // Directory exists as normal folder; cannot create junction over non-empty folder
-                        return false;
+                        return true;
                     }
+                    RemoveJunction(junctionPath);
+                }
+                else if (Directory.Exists(junctionPath))
+                {
+                    // Directory exists as normal folder; cannot create junction over non-empty folder directly
+                    return false;
                 }
 
                 string? parent = Path.GetDirectoryName(junctionPath);
@@ -74,13 +166,22 @@ namespace BUGrockLauncher.Helpers
             }
         }
 
-        public static void RemoveJunction(string junctionPath)
+        public static void RemoveJunction(string? junctionPath)
         {
             try
             {
-                if (string.IsNullOrWhiteSpace(junctionPath) || !Directory.Exists(junctionPath)) return;
+                if (string.IsNullOrWhiteSpace(junctionPath) || !IsJunction(junctionPath)) return;
 
-                // rmdir removes the reparse point without deleting files inside target
+                try
+                {
+                    // Directory.Delete(path, false) removes NTFS reparse point directly without touching target files
+                    Directory.Delete(junctionPath, false);
+                    if (!IsJunction(junctionPath)) return;
+                }
+                catch
+                {
+                }
+
                 var psi = new ProcessStartInfo
                 {
                     FileName = "cmd.exe",

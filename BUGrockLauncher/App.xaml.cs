@@ -18,7 +18,10 @@ namespace BUGrockLauncher {
 
         protected override async void OnStartup(StartupEventArgs e) {
             base.OnStartup(e);
-            Trace.Listeners.Add(new TextWriterTraceListener("Log.txt"));
+            try {
+                System.IO.Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
+            } catch { }
+            Trace.Listeners.Add(new TextWriterTraceListener(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Log.txt")));
             Trace.AutoFlush = true;
 
             DispatcherUnhandledException += (sender, args) => {

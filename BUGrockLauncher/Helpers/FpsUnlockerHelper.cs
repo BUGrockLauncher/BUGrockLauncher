@@ -37,10 +37,32 @@ namespace BUGrockLauncher.Helpers
                     }
                 }
 
-                // 4. Launcher base directory / extracted versions
+                // 4. Launcher portable instances & extracted versions
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string instancesDir = Path.Combine(baseDir, "instances");
+                if (Directory.Exists(instancesDir))
+                {
+                    foreach (var dir in Directory.GetDirectories(instancesDir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        string instOpt = Path.Combine(dir, "data", "com.mojang", "minecraftpe", "options.txt");
+                        if (File.Exists(instOpt)) results.Add(instOpt);
+                    }
+                }
+
+                string importedDir = Path.Combine(baseDir, "imported_versions");
+                if (Directory.Exists(importedDir))
+                {
+                    foreach (var dir in Directory.GetDirectories(importedDir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        string impOpt = Path.Combine(dir, "data", "com.mojang", "minecraftpe", "options.txt");
+                        if (File.Exists(impOpt)) results.Add(impOpt);
+                    }
+                }
+
                 foreach (var dir in Directory.GetDirectories(baseDir, "Minecraft-*", SearchOption.TopDirectoryOnly))
                 {
+                    string cand0 = Path.Combine(dir, "data", "com.mojang", "minecraftpe", "options.txt");
+                    if (File.Exists(cand0)) results.Add(cand0);
                     string cand1 = Path.Combine(dir, "data", "minecraftpe", "options.txt");
                     if (File.Exists(cand1)) results.Add(cand1);
                     string cand2 = Path.Combine(dir, "minecraftpe", "options.txt");
@@ -91,15 +113,25 @@ namespace BUGrockLauncher.Helpers
             int modifiedCount = 0;
             var files = FindAllOptionsFiles();
 
-            // If no options file exists yet, create one in shared GDK com.mojang and UWP if directories exist
+            // If no options file exists yet, create one inside installed portable instances (never create AppData folders on C: when unused)
             if (files.Count == 0)
             {
-                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                string sharedDir = Path.Combine(appData, "Minecraft Bedrock", "Users", "Shared", "games", "com.mojang", "minecraftpe");
-                Directory.CreateDirectory(sharedDir);
-                string sharedFile = Path.Combine(sharedDir, "options.txt");
-                File.WriteAllText(sharedFile, "gfx_vsync:0\ngfx_max_framerate:0\n");
-                files.Add(sharedFile);
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string instancesDir = Path.Combine(baseDir, "instances");
+                if (Directory.Exists(instancesDir))
+                {
+                    foreach (var dir in Directory.GetDirectories(instancesDir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        string optDir = Path.Combine(dir, "data", "com.mojang", "minecraftpe");
+                        Directory.CreateDirectory(optDir);
+                        string optFile = Path.Combine(optDir, "options.txt");
+                        if (!File.Exists(optFile))
+                        {
+                            File.WriteAllText(optFile, "gfx_vsync:0\ngfx_max_framerate:0\n");
+                        }
+                        files.Add(optFile);
+                    }
+                }
             }
 
             foreach (var file in files)

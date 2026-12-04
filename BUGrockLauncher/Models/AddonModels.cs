@@ -114,6 +114,7 @@ namespace BUGrockLauncher.Models
         public string DirectoryPath { get; set; } = string.Empty;
         public bool IsActiveOrExternal { get; set; }
         public bool IsExtractedDirectory { get; set; }
+        public bool IsDataFolderOnly { get; set; }
         public string DisplayType { get; set; } = "Extracted Version";
         public string Subtitle { get; set; } = string.Empty;
 
@@ -220,6 +221,7 @@ namespace BUGrockLauncher.Models
         public string FormattedCreationDate => $"Created: {CreationDate:yyyy-MM-dd HH:mm}";
         public bool IsActiveOrExternal { get; set; }
         public bool IsExtractedDirectory { get; set; }
+        public bool IsDataFolderOnly { get; set; }
 
         private bool _isExpanded;
         public bool IsExpanded
@@ -428,83 +430,71 @@ namespace BUGrockLauncher.Models
                 }
                 else
                 {
-                    string dataDir = Path.Combine(DirectoryPath, "data");
-                    string effectiveData = Directory.Exists(dataDir) ? dataDir : DirectoryPath;
+                    string portableMojang = Path.Combine(DirectoryPath, "data", "com.mojang");
+                    string legacyDataDir = Path.Combine(DirectoryPath, "data");
 
-                    string rpDir = Path.Combine(effectiveData, "resource_packs");
-                    if (Directory.Exists(rpDir))
+                    var dataRoots = new List<string>();
+                    if (Directory.Exists(portableMojang)) dataRoots.Add(portableMojang);
+                    if (Directory.Exists(legacyDataDir)) dataRoots.Add(legacyDataDir);
+                    if (dataRoots.Count == 0) dataRoots.Add(DirectoryPath);
+
+                    foreach (string effectiveData in dataRoots)
                     {
-                        foreach (var sub in Directory.GetDirectories(rpDir))
+                        foreach (string rpSub in new[] { "resource_packs", "development_resource_packs" })
                         {
-                            var p = ScanPackFolder(sub, "ResourcePack", this); if (p != null) ResourcePacks.Add(p);
-                        }
-                    }
-                    string devRpDir = Path.Combine(effectiveData, "development_resource_packs");
-                    if (Directory.Exists(devRpDir))
-                    {
-                        foreach (var sub in Directory.GetDirectories(devRpDir))
-                        {
-                            if (!ResourcePacks.Any(pack => Path.GetFileName(pack.ItemPath).Equals(Path.GetFileName(sub), StringComparison.OrdinalIgnoreCase)))
+                            string rpDir = Path.Combine(effectiveData, rpSub);
+                            if (!Directory.Exists(rpDir)) continue;
+                            foreach (var sub in Directory.GetDirectories(rpDir))
                             {
-                                var item = ScanPackFolder(sub, "ResourcePack", this);
-                                if (item != null) ResourcePacks.Add(item);
+                                if (ResourcePacks.Any(pack => Path.GetFileName(pack.ItemPath).Equals(Path.GetFileName(sub), StringComparison.OrdinalIgnoreCase))) continue;
+                                var p = ScanPackFolder(sub, "ResourcePack", this);
+                                if (p != null) ResourcePacks.Add(p);
                             }
                         }
-                    }
 
-                    string bpDir = Path.Combine(effectiveData, "behavior_packs");
-                    if (Directory.Exists(bpDir))
-                    {
-                        foreach (var sub in Directory.GetDirectories(bpDir))
+                        foreach (string bpSub in new[] { "behavior_packs", "development_behavior_packs" })
                         {
-                            var p = ScanPackFolder(sub, "BehaviorPack", this); if (p != null) BehaviorPacks.Add(p);
-                        }
-                    }
-                    string devBpDir = Path.Combine(effectiveData, "development_behavior_packs");
-                    if (Directory.Exists(devBpDir))
-                    {
-                        foreach (var sub in Directory.GetDirectories(devBpDir))
-                        {
-                            if (!BehaviorPacks.Any(pack => Path.GetFileName(pack.ItemPath).Equals(Path.GetFileName(sub), StringComparison.OrdinalIgnoreCase)))
+                            string bpDir = Path.Combine(effectiveData, bpSub);
+                            if (!Directory.Exists(bpDir)) continue;
+                            foreach (var sub in Directory.GetDirectories(bpDir))
                             {
-                                var item = ScanPackFolder(sub, "BehaviorPack", this);
-                                if (item != null) BehaviorPacks.Add(item);
+                                if (BehaviorPacks.Any(pack => Path.GetFileName(pack.ItemPath).Equals(Path.GetFileName(sub), StringComparison.OrdinalIgnoreCase))) continue;
+                                var p = ScanPackFolder(sub, "BehaviorPack", this);
+                                if (p != null) BehaviorPacks.Add(p);
                             }
                         }
-                    }
 
-                    string spDir = Path.Combine(effectiveData, "skin_packs");
-                    if (Directory.Exists(spDir))
-                    {
-                        foreach (var sub in Directory.GetDirectories(spDir))
+                        foreach (string spSub in new[] { "skin_packs", "development_skin_packs" })
                         {
-                            SkinPacks.Add(ScanPackFolder(sub, "SkinPack", this));
+                            string spDir = Path.Combine(effectiveData, spSub);
+                            if (!Directory.Exists(spDir)) continue;
+                            foreach (var sub in Directory.GetDirectories(spDir))
+                            {
+                                if (SkinPacks.Any(pack => Path.GetFileName(pack.ItemPath).Equals(Path.GetFileName(sub), StringComparison.OrdinalIgnoreCase))) continue;
+                                var sp = ScanPackFolder(sub, "SkinPack", this);
+                                if (sp != null) SkinPacks.Add(sp);
+                            }
                         }
-                    }
-                    string devSpDir = Path.Combine(effectiveData, "development_skin_packs");
-                    if (Directory.Exists(devSpDir))
-                    {
-                        foreach (var sub in Directory.GetDirectories(devSpDir))
-                        {
-                            if (!SkinPacks.Any(p => Path.GetFileName(p.ItemPath).Equals(Path.GetFileName(sub), StringComparison.OrdinalIgnoreCase)))
-                                SkinPacks.Add(ScanPackFolder(sub, "SkinPack", this));
-                        }
-                    }
 
-                    string wDir = Path.Combine(effectiveData, "minecraftWorlds");
-                    if (Directory.Exists(wDir))
-                    {
-                        foreach (var sub in Directory.GetDirectories(wDir))
+                        string wDir = Path.Combine(effectiveData, "minecraftWorlds");
+                        if (Directory.Exists(wDir))
                         {
-                            Worlds.Add(ScanWorldFolder(sub, this));
+                            foreach (var sub in Directory.GetDirectories(wDir))
+                            {
+                                if (Worlds.Any(w => Path.GetFileName(w.ItemPath).Equals(Path.GetFileName(sub), StringComparison.OrdinalIgnoreCase))) continue;
+                                Worlds.Add(ScanWorldFolder(sub, this));
+                            }
                         }
-                    }
 
-                    string serverFile = Path.Combine(effectiveData, "minecraftpe", "external_servers.txt");
-                    if (!File.Exists(serverFile)) serverFile = Path.Combine(effectiveData, "external_servers.txt");
-                    if (File.Exists(serverFile))
-                    {
-                        LoadServersFromFile(serverFile, Servers, this);
+                        if (Servers.Count == 0)
+                        {
+                            string serverFile = Path.Combine(effectiveData, "minecraftpe", "external_servers.txt");
+                            if (!File.Exists(serverFile)) serverFile = Path.Combine(effectiveData, "external_servers.txt");
+                            if (File.Exists(serverFile))
+                            {
+                                LoadServersFromFile(serverFile, Servers, this);
+                            }
+                        }
                     }
                 }
             }
