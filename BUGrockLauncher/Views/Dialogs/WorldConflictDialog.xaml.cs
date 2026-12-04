@@ -7,7 +7,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace BUGrockLauncher {
+namespace BUGrockLauncher.Views.Dialogs {
     public partial class WorldConflictDialog : Window {
         private readonly string _targetFolder;
         private readonly Dictionary<string, int> _locations;

@@ -12,92 +12,6 @@
         ResizeMode="NoResize"
         FontFamily="Segoe UI">
 
-    <Window.Resources>
-        <Style x:Key="DialogPrimaryButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#38A169"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="FontWeight" Value="Bold"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Padding" Value="22,8"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="MinWidth" Value="100"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="btnBorder" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="btnBorder" Property="Background" Value="#48BB78"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="btnBorder" Property="Background" Value="#2F855A"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="DialogSecondaryButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#1E202A"/>
-            <Setter Property="Foreground" Value="#CCCCCC"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Padding" Value="16,8"/>
-            <Setter Property="BorderBrush" Value="#2F3142"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="MinWidth" Value="80"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="btnBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="btnBorder" Property="Background" Value="#282A38"/>
-                                <Setter Property="Foreground" Value="#FFFFFF"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="btnBorder" Property="Background" Value="#171822"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="DialogCloseButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#8E92A4"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Width" Value="28"/>
-            <Setter Property="Height" Value="28"/>
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="btnBorder" Background="{TemplateBinding Background}" CornerRadius="4">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="btnBorder" Property="Background" Value="#E53E3E"/>
-                                <Setter Property="Foreground" Value="#FFFFFF"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-    </Window.Resources>
-
     <Grid Margin="10">
         <Border Background="#12131A" CornerRadius="10" BorderBrush="#252736" BorderThickness="1">
             <Grid>
@@ -166,8 +80,8 @@
 
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="Create Auto-Backup before upgrade (.zip)" FontWeight="Bold" Foreground="#FFFFFF" FontSize="12"/>
-                                <TextBlock x:Name="BackupPathPreviewText" Text="Backups instances\Survival_v1.21.50-26-10-26-19-00.zip" Foreground="#A0A5BD" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                <TextBlock Text="Saved safely in Backups instances\ in case you want to restore it." Foreground="#606478" FontSize="10" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="BackupPathPreviewText" Text="Backups\Survival_v1.21.50-26-10-26-19-00.zip" Foreground="#A0A5BD" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                <TextBlock Text="Saved safely in Backups\ in case you want to restore it." Foreground="#606478" FontSize="10" Margin="0,2,0,0"/>
                             </StackPanel>
                         </Grid>
                     </Border>

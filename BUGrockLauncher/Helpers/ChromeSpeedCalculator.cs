@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
-namespace BUGrockLauncher.WPFDataTypes {
+namespace BUGrockLauncher.Helpers {
 
     public class ChromeSpeedCalculator {
         private readonly int _windowSizeSeconds;

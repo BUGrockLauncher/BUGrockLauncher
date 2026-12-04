@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace BUGrockLauncher
+namespace BUGrockLauncher.Helpers
 {
     public static class AppConfig
     {

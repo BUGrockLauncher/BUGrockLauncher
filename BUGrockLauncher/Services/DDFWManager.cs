@@ -3,7 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 
-namespace BUGrockLauncher
+namespace BUGrockLauncher.Services
 {
     public static class DDFWManager
     {

@@ -8,8 +8,11 @@ using System.Text.RegularExpressions;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Newtonsoft.Json.Linq;
+using BUGrockLauncher.Helpers;
+using BUGrockLauncher.Models;
+using Version = BUGrockLauncher.Models.Version;
 
-namespace BUGrockLauncher
+namespace BUGrockLauncher.Services
 {
     public static partial class AddonManagerService
     {
@@ -354,14 +357,9 @@ namespace BUGrockLauncher
             return clean.Equals("pack.description", StringComparison.OrdinalIgnoreCase) ? string.Empty : clean.Replace("\\n", "\n").Trim();
         }
 
-        public static string FormatBytes(long bytes)
-        {
-            if (bytes < 1024) return $"{bytes} B";
-            if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
-            return $"{bytes / (1024.0 * 1024.0):F1} MB";
-        }
+        public static string FormatBytes(long bytes) => VersionComparerHelper.FormatBytes(bytes);
 
-        public static List<TargetMinecraftVersion> ScanTargetVersions(BUGrockLauncher.WPFDataTypes.Version? activeVersion, IEnumerable<BUGrockLauncher.WPFDataTypes.Version>? knownVersions)
+        public static List<TargetMinecraftVersion> ScanTargetVersions(Version? activeVersion, IEnumerable<Version>? knownVersions)
         {
             var list = new List<TargetMinecraftVersion>();
             string comMojang = GetComMojangPath();
@@ -430,7 +428,7 @@ namespace BUGrockLauncher
             return list;
         }
 
-        public static List<ManagedVersionItem> ScanManagedVersions(BUGrockLauncher.WPFDataTypes.Version? activeVersion, IEnumerable<BUGrockLauncher.WPFDataTypes.Version>? knownVersions)
+        public static List<ManagedVersionItem> ScanManagedVersions(Version? activeVersion, IEnumerable<Version>? knownVersions)
         {
             var list = new List<ManagedVersionItem>();
             string comMojang = GetComMojangPath();
@@ -507,7 +505,7 @@ namespace BUGrockLauncher
 
             list.Sort((a, b) => {
                 if (a.IsActiveOrExternal != b.IsActiveOrExternal) return a.IsActiveOrExternal ? -1 : 1;
-                int vComp = BUGrockLauncher.WPFDataTypes.VersionViewComparer.CompareVersionStrings(b.VersionString, a.VersionString);
+                int vComp = VersionComparerHelper.CompareVersionStrings(b.VersionString, a.VersionString);
                 if (vComp != 0) return vComp;
                 return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
             });
@@ -690,21 +688,7 @@ namespace BUGrockLauncher
             return match.Success ? match.Groups[1].Value : text;
         }
 
-        public static int CompareVersions(string v1, string v2)
-        {
-            if (string.IsNullOrEmpty(v2)) return 1;
-            if (string.IsNullOrEmpty(v1)) return -1;
-            var m1 = Regex.Matches(v1, @"\d+");
-            var m2 = Regex.Matches(v2, @"\d+");
-            int count = Math.Max(m1.Count, m2.Count);
-            for (int i = 0; i < count; i++)
-            {
-                int val1 = i < m1.Count ? int.Parse(m1[i].Value) : 0;
-                int val2 = i < m2.Count ? int.Parse(m2[i].Value) : 0;
-                if (val1 != val2) return val1.CompareTo(val2);
-            }
-            return 0;
-        }
+        public static int CompareVersions(string v1, string v2) => VersionComparerHelper.CompareVersionStrings(v1, v2);
 
         public static (bool IsCompatible, string TargetVer, string MinVer) CheckCompatibility(TargetMinecraftVersion target, DownloadedAddonItem addon)
         {

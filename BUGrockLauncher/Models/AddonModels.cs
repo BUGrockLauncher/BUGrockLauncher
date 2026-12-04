@@ -9,8 +9,10 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Newtonsoft.Json.Linq;
+using BUGrockLauncher.Helpers;
+using BUGrockLauncher.Services;
 
-namespace BUGrockLauncher
+namespace BUGrockLauncher.Models
 {
     public class DownloadedAddonItem : INotifyPropertyChanged
     {

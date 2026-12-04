@@ -1,132 +1,72 @@
+using BUGrockLauncher.Commands;
 using BUGrockLauncher.Helpers;
-using System.Threading;
+using BUGrockLauncher.Models;
 using BUGrockLauncher.Services;
-
+using BUGrockLauncher.Views.Controls;
+using BUGrockLauncher.Views.Dialogs;
+using Microsoft.Web.WebView2.Core;
 using System;
-
 using System.Collections.Generic;
-
 using System.ComponentModel;
-
 using System.Diagnostics;
-
 using System.IO;
-
+using System.Threading;
 using System.Threading.Tasks;
-
 using System.Windows;
-
 using System.Windows.Controls;
-
 using System.Windows.Data;
-
 using System.Windows.Input;
-
 using System.Windows.Interop;
-
-using BUGrockLauncher.WPFDataTypes;
-
 using Newtonsoft.Json;
-
-using Version = BUGrockLauncher.WPFDataTypes.Version;
-
-
+using Version = BUGrockLauncher.Models.Version;
 
 namespace BUGrockLauncher {
-
     /// <summary>
-
     /// Interaction logic for MainWindow.xaml
-
     /// </summary>
-
     public partial class MainWindow : Window, ICommonVersionCommands {
-
         private const string GDK_SHIM_NAME = @"GDKLaunchShim.exe";
-
         private const string GDK_DECRYPT_HELPER_NAME = @"GDKDecryptHelper.exe";
-
         private static readonly string PREFS_PATH = @"preferences.json";
-
         private static readonly string IMPORTED_VERSIONS_PATH = @"imported_versions";
-
         private static string VERSIONS_API_UWP => AppConfig.VersionsApiUwp;
-
         private static string VERSIONS_API_GDK => AppConfig.VersionsApiGdk;
 
-
-
         private VersionList _versions;
-
         public Preferences UserPrefs { get; }
-
-
 
         private HashSet<CollectionViewSource> _versionListViews = new HashSet<CollectionViewSource>();
 
-
-
         private readonly VersionDownloader _anonVersionDownloader = new VersionDownloader();
-
         private readonly VersionDownloader _userVersionDownloader = new VersionDownloader();
-
         private readonly Task _userVersionDownloaderLoginTask;
-
         private volatile int _userVersionDownloaderLoginTaskStarted;
-
         private volatile bool _hasLaunchTask = false;
-
         private volatile bool _hasGdkExtractTask = false;
-
         private bool _isLoadingVersionList = false;
 
-
-
         public MainWindow() {
-
             Preferences? userPrefs = null;
-
             if (File.Exists(PREFS_PATH)) {
-
                 try {
-
                     userPrefs = JsonConvert.DeserializeObject<Preferences>(File.ReadAllText(PREFS_PATH));
-
                 } catch (Exception ex) {
-
                     Trace.WriteLine("Failed to parse preferences.json: " + ex.Message);
-
                 }
-
             }
-
             if (userPrefs == null) {
-
                 UserPrefs = new Preferences();
-
                 RewritePrefs();
-
             } else {
-
                 UserPrefs = userPrefs;
-
             }
-
             if (UserPrefs.CustomInstallDirectories == null) {
-
                 UserPrefs.CustomInstallDirectories = new Dictionary<string, string>();
-
             }
-
-
 
             var versionsApiUWP = (!string.IsNullOrWhiteSpace(UserPrefs.VersionsApiUWP) && !UserPrefs.VersionsApiUWP.Contains("BUGrockLauncher/BUGrockLauncher")) ? UserPrefs.VersionsApiUWP : VERSIONS_API_UWP;
-
             var versionsApiGDK = !string.IsNullOrWhiteSpace(UserPrefs.VersionsApiGDK) ? UserPrefs.VersionsApiGDK : VERSIONS_API_GDK;
-
             _versions = new VersionList("versions_uwp.json", IMPORTED_VERSIONS_PATH, versionsApiUWP, this, VersionEntryPropertyChanged, "versions_gdk.json", versionsApiGDK);
-
-
 
             AnimationHelper.IsLowPerformanceMode = (UserPrefs.WebPerformanceMode == "Low");
             if (AnimationHelper.IsLowPerformanceMode) {
@@ -134,473 +74,261 @@ namespace BUGrockLauncher {
             }
             AnimationHelper.AreAnimationsEnabled = UserPrefs.SmoothAnimationsEnabled;
             InitializeComponent();
-
             if (Application.Current != null) { Application.Current.MainWindow = this; }
             StateChanged += MainWindow_StateChanged;
 
-
-
             ShowInstalledVersionsOnlyCheckbox.DataContext = this;
 
-
-
             var versionListViewAll = Resources["versionListViewAll"] as CollectionViewSource;
-
             if (versionListViewAll != null) {
-
                 versionListViewAll.Filter += new FilterEventHandler((object sender, FilterEventArgs e) => {
-
                     var v = e.Item as Version;
-
                     e.Accepted = v != null && (v.IsInstalled || v.IsStateChanging || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
-
                 });
-
                 versionListViewAll.Source = _versions;
-
                 AllVersionList.DataContext = versionListViewAll;
-
                 _versionListViews.Add(versionListViewAll);
-
             }
 
-
-
             var versionListViewRelease = Resources["versionListViewRelease"] as CollectionViewSource;
-
             versionListViewRelease.Filter += new FilterEventHandler((object sender, FilterEventArgs e) => {
-
                 var v = e.Item as Version;
-
                 e.Accepted = v.VersionType == VersionType.Release && (v.IsInstalled || v.IsStateChanging || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
-
             });
-
             versionListViewRelease.Source = _versions;
-
             ReleaseVersionList.DataContext = versionListViewRelease;
-
             _versionListViews.Add(versionListViewRelease);
 
-
-
             var versionListViewBeta = Resources["versionListViewBeta"] as CollectionViewSource;
-
             versionListViewBeta.Filter += new FilterEventHandler((object sender, FilterEventArgs e) => {
-
                 var v = e.Item as Version;
-
                 e.Accepted = v.VersionType == VersionType.Beta && (v.IsInstalled || v.IsStateChanging || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
-
             });
-
             versionListViewBeta.Source = _versions;
-
             BetaVersionList.DataContext = versionListViewBeta;
-
             _versionListViews.Add(versionListViewBeta);
 
-
-
             var versionListViewPreview = Resources["versionListViewPreview"] as CollectionViewSource;
-
             versionListViewPreview.Filter += new FilterEventHandler((object sender, FilterEventArgs e) => {
-
                 var v = e.Item as Version;
-
                 e.Accepted = v.VersionType == VersionType.Preview && (v.IsInstalled || v.IsStateChanging || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
-
             });
-
             versionListViewPreview.Source = _versions;
-
             PreviewVersionList.DataContext = versionListViewPreview;
-
             _versionListViews.Add(versionListViewPreview);
 
-
-
             var versionListViewImported = Resources["versionListViewImported"] as CollectionViewSource;
-
             versionListViewImported.Filter += new FilterEventHandler((object sender, FilterEventArgs e) => {
-
                 var v = e.Item as Version;
-
                 e.Accepted = v.VersionType == VersionType.Imported;
-
             });
-
-
 
             versionListViewImported.Source = _versions;
-
             ImportedVersionList.DataContext = versionListViewImported;
-
             _versionListViews.Add(versionListViewImported);
 
-
-
             _userVersionDownloaderLoginTask = new Task(() => {
-
                 _userVersionDownloader.EnableUserAuthorization();
-
             });
 
-
-
             // Ensure Win32 window handle is created so WebView2 can initialize in the background
-
             try {
-
                 var helper = new WindowInteropHelper(this);
-
                 helper.EnsureHandle();
-
             } catch { }
-
-
 
             _ = InitializeWebViewsAsync();
 
+            AddonsManagerViewGrid?.Initialize(
+                GetCurrentlyActiveVersion,
+                _versions,
+                () => { if (TabNavPlay != null) TabNavPlay.IsChecked = true; });
 
+            SettingsViewGrid?.Initialize(new SettingsHostCallbacks {
+                UserPrefs = UserPrefs,
+                RewritePrefs = RewritePrefs,
+                BackToPlay = () => { if (TabNavPlay != null) TabNavPlay.IsChecked = true; },
+                OpenEndpointsDialog = OpenVersionListEndpointsDialog,
+                RefreshVersions = () => Dispatcher.Invoke(LoadVersionList),
+                UninstallAllVersions = UninstallAllManagedVersions,
+                OpenDataDir = OpenDataDirectory,
+                OpenLogFile = OpenLogFile,
+                CleanupForStoreInstallAsync = CleanupForStoreInstallAsync,
+                ApplyWebPerformanceModeAsync = ApplyWebPerformanceModeAsync,
+                OnLowPerformanceModeEntered = () => {
+                    ResetHeadToCenter(animated: false);
+                    SetServerCardHover(false);
+                }
+            });
 
             Loaded += (s, e) => {
-
-                InitSteveHead();
-
+                SidebarSkinControl?.Initialize(UserPrefs, RewritePrefs, OpenDataDirectory);
                 UpdateQuickPlayStatus();
 
-                
                 if (VersionTabs != null && AllTab != null) VersionTabs.SelectedItem = AllTab;
-
                 _ = LoadVersionListAsync();
-
                 Task.Run(() => AddonManagerService.EnsureDefaultSkinPacksInstalled());
-
             };
-
         }
-
-
-
-
 
         private void LoadVersionList() {
-
             _ = LoadVersionListAsync();
-
         }
-
-
 
         private void ApplySortingToViews() {
-
             if (!Dispatcher.CheckAccess()) {
-
                 Dispatcher.InvokeAsync(ApplySortingToViews);
-
                 return;
-
             }
-
             var versionComparer = new VersionViewComparer();
-
             foreach (var cvs in _versionListViews) {
-
                 if (cvs.View is ListCollectionView lcv) {
-
                     lcv.CustomSort = versionComparer;
-
                 }
-
             }
-
         }
 
-
-
         public async Task LoadVersionListAsync(SplashScreenWindow? splash = null) {
-
             if (_isLoadingVersionList) return;
-
             _isLoadingVersionList = true;
-
             try {
-
                 // Detach custom sort during reload/populate to prevent O(N^2) sorting overhead while adding items
-
                 foreach (var cvs in _versionListViews) {
-
                     if (cvs.View is ListCollectionView lcv) {
-
                         lcv.CustomSort = null;
-
                     }
-
                 }
-
                 _versions.VersionsApiUWP = (!string.IsNullOrWhiteSpace(UserPrefs.VersionsApiUWP) && !UserPrefs.VersionsApiUWP.Contains("BUGrockLauncher/BUGrockLauncher")) ? UserPrefs.VersionsApiUWP : VERSIONS_API_UWP;
-
                 _versions.VersionsApiGDK = !string.IsNullOrWhiteSpace(UserPrefs.VersionsApiGDK) ? UserPrefs.VersionsApiGDK : VERSIONS_API_GDK;
-
                 _versions.PrepareForReload();
-
-
 
                 LoadingProgressGrid.Visibility = Visibility.Visible;
 
-
-
                 if (splash != null) splash.SetStatus("Loading GDK versions...");
-
                 LoadingProgressLabel.Content = "Loading GDK versions";
-
                 LoadingProgressBar.Value = 1;
-
                 try {
-
                     await _versions.DownloadVersionsGDK();
-
                 } catch (Exception e) {
-
                     Trace.WriteLine("GDK list download failed:\n" + e.ToString());
-
                     try { await _versions.LoadFromCacheGDK(); } catch { }
-
                 }
-
-
 
                 if (splash != null) splash.SetStatus("Loading UWP versions...");
-
                 LoadingProgressLabel.Content = "Loading UWP versions";
-
                 LoadingProgressBar.Value = 2;
-
                 try {
-
                     await _versions.DownloadVersionsUWP();
-
                 } catch (Exception e) {
-
                     Trace.WriteLine("UWP list download failed:\n" + e.ToString());
-
                     try { await _versions.LoadFromCacheUWP(); } catch { }
-
                 }
-
-
 
                 if (splash != null) splash.SetStatus("Loading imported versions...");
-
                 LoadingProgressLabel.Content = "Loading imported versions";
-
                 LoadingProgressBar.Value = 3;
-
                 await _versions.LoadImported();
 
-
-
                 ApplyCustomInstallDirectories();
-
                 SyncInstalledInstances();
-
                 ApplySortingToViews();
-
                 RefreshLists();
-
-
 
                 LoadingProgressGrid.Visibility = Visibility.Collapsed;
-
                 UpdateQuickPlayStatus();
-
             } finally {
-
                 _isLoadingVersionList = false;
-
             }
-
         }
-
-
 
         private void ApplyCustomInstallDirectories() {
-
             if (UserPrefs?.CustomInstallDirectories == null) return;
-
             foreach (var v in _versions) {
-
                 if (v.VersionType != VersionType.Imported && UserPrefs.CustomInstallDirectories.TryGetValue(v.Name, out var customDir)) {
-
                     if (!string.IsNullOrWhiteSpace(customDir) && Directory.Exists(customDir)) {
-
                         v.GameDirectory = customDir;
-
                         v.UpdateInstallStatus();
-
                     }
-
                 }
-
             }
-
         }
-
-
 
         public void SyncInstalledInstances() {
-
             InstanceManager.Instance.LoadInstances();
-
             var instances = InstanceManager.Instance.GetInstances();
-
             foreach (var inst in instances) {
-
                 var existing = _versions.FirstOrDefault(v => v.InstanceId == inst.Id);
-
                 if (existing != null) {
-
                     existing.CustomInstanceName = inst.Name;
-
                     existing.GameDirectory = inst.GameDirectory;
-
                     existing.DataDirectory = inst.DataDirectory;
-
                     existing.CheckCanUpgrade(_versions);
-
                     existing.UpdateInstallStatus();
-
                 } else {
-
                     var cat = _versions.FirstOrDefault(c => c.Name == inst.VersionNumber && c.PackageType == inst.PackageType);
-
                     var ver = new Version(cat?.UUID ?? Version.UNKNOWN_UUID, inst.VersionNumber, inst.VersionType, false, this, inst.PackageType, cat?.DownloadURLs) {
-
                         InstanceId = inst.Id,
-
                         CustomInstanceName = inst.Name,
-
                         GameDirectory = inst.GameDirectory,
-
                         DataDirectory = inst.DataDirectory,
-
                         RenameCommand = RenameCommand,
-
                         DuplicateCommand = DuplicateCommand,
-
                         UpgradeCommand = UpgradeCommand
-
                     };
-
                     ver.CheckCanUpgrade(_versions);
-
                     _versions.Add(ver);
-
                 }
-
             }
-
             foreach (var v in _versions) {
-
                 v.CheckCanUpgrade(_versions);
-
             }
-
         }
-
-
 
         private void VersionEntryPropertyChanged(object? sender, PropertyChangedEventArgs e) {
-
             if (_isLoadingVersionList) return;
-
             if (!Dispatcher.CheckAccess()) {
-
                 Dispatcher.InvokeAsync(() => VersionEntryPropertyChanged(sender, e));
-
                 return;
-
             }
-
             if (e.PropertyName == "IsInstalled" || e.PropertyName == "IsStateChanging" ||
-
                 e.PropertyName == "CustomInstanceName" || e.PropertyName == "CanUpgrade" ||
-
                 e.PropertyName == "DisplayName" || string.IsNullOrEmpty(e.PropertyName)) {
-
                 RefreshLists();
-
                 UpdateQuickPlayStatus();
-
             }
-
         }
-
-
 
         private object? _lastNavTabClicked = null;
-
         private DateTime _lastNavTabClickTime = DateTime.MinValue;
 
-
-
         private void TabNav_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) {
-
             if (sender is not RadioButton tab) return;
 
-
-
             bool isBrowserOpen = (InAppBrowserOverlay != null && InAppBrowserOverlay.Visibility == Visibility.Visible);
-
             if (!isBrowserOpen) return;
 
-
-
             // When the in-app browser is open, double-clicking (two clicks in rapid succession)
-
             // is required to close the browser and switch views.
-
             // On the FIRST click, we set e.Handled = true to completely prevent WPF from toggling IsChecked,
-
             // so the green indicator line stays firmly on the current active tab until the second click!
-
-            bool isSecondClick = (e.ClickCount >= 2) || 
-
+            bool isSecondClick = (e.ClickCount >= 2) ||
                                  (_lastNavTabClicked == tab && (DateTime.Now - _lastNavTabClickTime).TotalMilliseconds <= 800);
 
-
-
             if (isSecondClick) {
-
                 _lastNavTabClicked = null;
-
                 _lastNavTabClickTime = DateTime.MinValue;
-
                 e.Handled = true;
-
                 tab.IsChecked = true;
-
                 CloseInAppBrowser();
-
                 TabNav_Checked(tab, new RoutedEventArgs());
-
             } else {
-
                 _lastNavTabClicked = tab;
-
                 _lastNavTabClickTime = DateTime.Now;
-
                 e.Handled = true;
-
             }
-
         }
 
-
-
         private FrameworkElement? _currentVisibleView = null;
-
         private void TabNav_Checked(object sender, RoutedEventArgs e) {
             if (PlayViewGrid == null || InstallationsViewGrid == null) return;
             bool isPlay = (TabNavPlay?.IsChecked == true);
@@ -608,13 +336,11 @@ namespace BUGrockLauncher {
             bool isAddons = (TabNavAddons?.IsChecked == true);
             bool isSettings = (TabNavSettings?.IsChecked == true);
             bool isBrowserOpen = (InAppBrowserOverlay != null && InAppBrowserOverlay.Visibility == Visibility.Visible);
-
             FrameworkElement? targetView = null;
             if (isPlay && !isBrowserOpen && !isAddons && !isSettings) targetView = PlayViewGrid;
             else if (isInstallations && !isBrowserOpen && !isAddons && !isSettings) targetView = InstallationsViewGrid;
             else if (isAddons && !isBrowserOpen && !isSettings) targetView = AddonsManagerViewGrid;
             else if (isSettings && !isBrowserOpen) targetView = SettingsViewGrid;
-
             PlayViewGrid.Visibility = (targetView == PlayViewGrid) ? Visibility.Visible : Visibility.Collapsed;
             if (ServerCardBorder != null) ServerCardBorder.Visibility = (isPlay && !isBrowserOpen && !isAddons && !isSettings) ? Visibility.Visible : Visibility.Collapsed;
             if (ServersWebView != null) {
@@ -650,23 +376,19 @@ namespace BUGrockLauncher {
                     }
                 } catch { }
             }
-
             InstallationsViewGrid.Visibility = (targetView == InstallationsViewGrid) ? Visibility.Visible : Visibility.Collapsed;
-
             if (AddonsManagerViewGrid != null) {
                 AddonsManagerViewGrid.Visibility = (targetView == AddonsManagerViewGrid) ? Visibility.Visible : Visibility.Collapsed;
                 if (targetView == AddonsManagerViewGrid) {
-                    LoadAddonsManagerData();
+                    AddonsManagerViewGrid.LoadData();
                 }
             }
-
             if (SettingsViewGrid != null) {
                 SettingsViewGrid.Visibility = (targetView == SettingsViewGrid) ? Visibility.Visible : Visibility.Collapsed;
                 if (targetView == SettingsViewGrid) {
-                    LoadSettingsPageData();
+                    SettingsViewGrid.LoadData();
                 }
             }
-
             if (targetView != null && targetView != _currentVisibleView) {
                 _currentVisibleView = targetView;
                 if (targetView == PlayViewGrid) {
@@ -690,64 +412,34 @@ namespace BUGrockLauncher {
             }
         }
 
-
-
         private void SubFilter_Checked(object sender, RoutedEventArgs e) {
-
             if (VersionTabs == null) return;
-
             if (SubFilterAll != null && SubFilterAll.IsChecked == true) {
-
                 VersionTabs.SelectedItem = AllTab;
-
             } else if (SubFilterRelease != null && SubFilterRelease.IsChecked == true) {
-
                 VersionTabs.SelectedItem = ReleaseTab;
-
             } else if (SubFilterPreview != null && SubFilterPreview.IsChecked == true) {
-
                 VersionTabs.SelectedItem = PreviewTab;
-
             } else if (SubFilterBeta != null && SubFilterBeta.IsChecked == true) {
-
                 VersionTabs.SelectedItem = BetaTab;
-
             } else if (SubFilterImported != null && SubFilterImported.IsChecked == true) {
-
                 VersionTabs.SelectedItem = ImportedTab;
-
             }
-
         }
-
-
 
         private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e) {
-
             if (e.ChangedButton == MouseButton.Left) DragMove();
-
         }
-
-
 
         private void BtnMinimize_Click(object sender, RoutedEventArgs e) {
-
             WindowState = WindowState.Minimized;
-
         }
-
-
 
         private void BtnMaximize_Click(object sender, RoutedEventArgs e) {
-
             WindowState = (WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
-
         }
 
-
-
         private int _modalDimCount = 0;
-
         public void ShowModalDim() {
             if (!Dispatcher.CheckAccess()) {
                 Dispatcher.Invoke(ShowModalDim);
@@ -761,7 +453,6 @@ namespace BUGrockLauncher {
                 ServersWebView.IsHitTestVisible = false;
             }
         }
-
         public void HideModalDim() {
             if (!Dispatcher.CheckAccess()) {
                 Dispatcher.Invoke(HideModalDim);
@@ -777,11 +468,9 @@ namespace BUGrockLauncher {
                 }
             }
         }
-
         private void BtnClose_Click(object sender, RoutedEventArgs e) {
             Close();
         }
-
         private static void OpenExternalUrl(string url, string label) {
             try {
                 Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
@@ -790,15 +479,12 @@ namespace BUGrockLauncher {
                 ThemedMessageBox.Show($"Could not open {label} link in your default browser.\n{url}", "Open Link Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
-
         private void BtnDiscord_Click(object sender, RoutedEventArgs e) {
             OpenExternalUrl(AppConfig.DiscordInviteUrl, "Discord Server");
         }
-
         private void BtnDonate_Click(object sender, RoutedEventArgs e) {
             OpenExternalUrl(AppConfig.DonateUrl, "Support & Donate");
         }
-
 
         private static bool IsMinecraftRunning() {
             try {
@@ -808,31 +494,24 @@ namespace BUGrockLauncher {
                 return false;
             }
         }
-
         private CancellationTokenSource? _minimizeTrimCts = null;
-
         private void MainWindow_StateChanged(object? sender, EventArgs e) {
             if (WindowState == WindowState.Minimized) {
                 _minimizeTrimCts?.Cancel();
                 _minimizeTrimCts = new CancellationTokenSource();
                 var token = _minimizeTrimCts.Token;
-
                 _ = Task.Run(async () => {
                     try {
                         // Wait 5 seconds after minimizing as requested
                         await Task.Delay(5000, token);
                         if (token.IsCancellationRequested) return;
-
                         bool isStillMinimized = false;
                         bool isBrowserOpen = false;
-
                         Dispatcher.Invoke(() => {
                             isStillMinimized = (WindowState == WindowState.Minimized);
                             isBrowserOpen = (InAppBrowserOverlay != null && InAppBrowserOverlay.Visibility == Visibility.Visible);
                         });
-
                         if (!isStillMinimized || token.IsCancellationRequested) return;
-
                         // STRICT RULE: Only zero the cache if Minecraft is actively running and launcher is minimized!
                         bool mcRunning = IsMinecraftRunning();
                         if (mcRunning) {
@@ -845,7 +524,6 @@ namespace BUGrockLauncher {
                                         }
                                     } catch { }
                                 }
-
                                 // Clear ServersWebView cache since Minecraft is playing and launcher is minimized
                                 try {
                                     if (ServersWebView?.CoreWebView2 != null) {
@@ -853,14 +531,12 @@ namespace BUGrockLauncher {
                                     }
                                 } catch { }
                             });
-
                             try {
                                 GC.Collect(2, GCCollectionMode.Forced, true, true);
                                 GC.WaitForPendingFinalizers();
                                 NativeMemoryHelper.TrimWorkingSet();
                             } catch { }
                         }
-
                     } catch (OperationCanceledException) { }
                     catch { }
                 });
@@ -874,6 +550,134 @@ namespace BUGrockLauncher {
                     }
                 }
             }
+        }
+
+        // ==============================================================
+        // 3D SKIN SIDEBAR DELEGATION & PREFERENCES / MAINTENANCE ACTIONS
+        // ==============================================================
+        public void ResetHeadToCenter(bool animated = true) {
+            SidebarSkinControl?.ResetHeadToCenter(animated);
+        }
+
+        private void Window_MouseLeave(object sender, MouseEventArgs e) {
+            SidebarSkinControl?.ResetHeadToCenter(animated: true);
+        }
+
+        private void Window_MouseMove(object sender, MouseEventArgs e) {
+            SidebarSkinControl?.HandleWindowMouseMove(e, InAppBrowserOverlay, ServersWebView, VersionSelectorPopup);
+        }
+
+        private void ShowInstalledVersionsOnlyCheckbox_Changed(object sender, RoutedEventArgs e) {
+            UserPrefs.ShowInstalledOnly = ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false;
+            RefreshLists();
+            RewritePrefs();
+        }
+
+        private void RefreshLists() {
+            if (!Dispatcher.CheckAccess()) {
+                Dispatcher.InvokeAsync(RefreshLists);
+                return;
+            }
+            foreach (var list in _versionListViews) {
+                list.View.Refresh();
+            }
+        }
+
+        private void RewritePrefs() {
+            File.WriteAllText(PREFS_PATH, JsonConvert.SerializeObject(UserPrefs));
+        }
+
+        private void OpenLogFile() {
+            if (!File.Exists(@"Log.txt")) {
+                ThemedMessageBox.Show("Log file not found", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            } else {
+                Process.Start(new ProcessStartInfo {
+                    FileName = @"Log.txt",
+                    UseShellExecute = true
+                });
+            }
+        }
+
+        private void OpenDataDirectory() {
+            Process.Start(@"explorer.exe", Directory.GetCurrentDirectory());
+        }
+
+        private void UninstallAllManagedVersions() {
+            var result = ThemedMessageBox.Show(
+                "All versions of Minecraft managed by the launcher will be unregistered and deleted.\n" +
+                    "Your data (worlds, etc.) won't be removed.\n\n" +
+                    "Note: If you just want to reinstall Minecraft from the Store, and don't want to delete your launcher-managed versions, you can use the \"Cleanup for Store reinstall\" option instead.\n\n" +
+                    "Are you sure you want to continue?",
+                "Uninstall all versions",
+                MessageBoxButton.OKCancel
+            );
+            if (result == MessageBoxResult.OK) {
+                Trace.WriteLine("Starting uninstall of ALL versions!");
+                foreach (var version in _versions) {
+                    if (version.IsInstalled) {
+                        InvokeRemove(version);
+                    }
+                }
+                Trace.WriteLine("Scheduled uninstall of ALL versions.");
+            }
+        }
+
+        private void OnEndpointChangedHandler(object sender, string newUwpIdsEndpoint, string newGdkPackageUrlsEndpoint) {
+            UserPrefs.VersionsApiUWP = newUwpIdsEndpoint == "" ? VERSIONS_API_UWP : newUwpIdsEndpoint;
+            UserPrefs.VersionsApiGDK = newGdkPackageUrlsEndpoint == "" ? VERSIONS_API_GDK : newGdkPackageUrlsEndpoint;
+            Dispatcher.Invoke(LoadVersionList);
+            RewritePrefs();
+        }
+
+        private void OpenVersionListEndpointsDialog() {
+            var dialog = new VersionListEndpointDialog(UserPrefs.VersionsApiUWP, UserPrefs.VersionsApiGDK);
+            ModalDialogHelper.SafeSetOwner(dialog, this);
+            dialog.OnEndpointChanged += OnEndpointChangedHandler;
+            dialog.Show();
+        }
+
+        private async Task CleanupForStoreInstallAsync() {
+            var dialog = new ProgressDialog();
+            ModalDialogHelper.SafeSetOwner(dialog, this);
+            bool allowClose = false;
+            dialog.Closing += (object? sender_, CancelEventArgs e_) => {
+                if (!allowClose) {
+                    e_.Cancel = true;
+                }
+            };
+
+            dialog.Show();
+
+            Trace.WriteLine("Cleaning up system");
+            try {
+                await UnregisterPackage(MinecraftPackageFamilies.MINECRAFT, null, skipBackup: false);
+                await UnregisterPackage(MinecraftPackageFamilies.MINECRAFT_PREVIEW, null, skipBackup: false);
+            } catch (Exception ex) {
+                Trace.WriteLine("Error cleaning up: " + ex.Message);
+                ThemedMessageBox.Show("An error occurred while cleaning up. Check the log for details.", "Error");
+            }
+            Trace.WriteLine("Done cleaning up");
+            allowClose = true;
+            dialog.Close();
+            ThemedMessageBox.Show("Cleanup completed. You should now be able to install Minecraft from Microsoft Store.", "Cleanup completed");
+        }
+
+        private async Task ApplyWebPerformanceModeAsync(string mode) {
+            try {
+                AnimationHelper.IsLowPerformanceMode = (mode == "Low");
+                var memTarget = (mode == "Low")
+                    ? CoreWebView2MemoryUsageTargetLevel.Low
+                    : CoreWebView2MemoryUsageTargetLevel.Normal;
+
+                if (ServersWebView?.CoreWebView2 != null) {
+                    ServersWebView.CoreWebView2.MemoryUsageTargetLevel = memTarget;
+                    await ApplyPerformanceScriptAsync(ServersWebView.CoreWebView2, mode);
+                }
+                if (BrowserWebView?.CoreWebView2 != null) {
+                    BrowserWebView.CoreWebView2.MemoryUsageTargetLevel = memTarget;
+                    await ApplyPerformanceScriptAsync(BrowserWebView.CoreWebView2, mode);
+                }
+            } catch { }
         }
     }
 }

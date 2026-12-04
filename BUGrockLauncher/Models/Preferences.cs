@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using Newtonsoft.Json;
 
-namespace BUGrockLauncher {
+namespace BUGrockLauncher.Models {
     public class Preferences {
         public bool ShowInstalledOnly { get; set; } = false;
 

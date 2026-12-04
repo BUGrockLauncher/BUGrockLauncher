@@ -3,9 +3,10 @@ using System.Linq;
 using System.Xml;
 using System.Xml.Linq;
 using System.Xml.XPath;
+using BUGrockLauncher.Helpers;
 
-namespace BUGrockLauncher {
-    class WUProtocol {
+namespace BUGrockLauncher.Services {
+    public class WUProtocol {
         private static string SECURED_URL => AppConfig.WuSecuredUrl;
 
         private static XNamespace soap = "http://www.w3.org/2003/05/soap-envelope";

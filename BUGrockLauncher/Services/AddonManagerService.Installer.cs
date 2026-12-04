@@ -5,8 +5,9 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text.RegularExpressions;
+using BUGrockLauncher.Models;
 
-namespace BUGrockLauncher
+namespace BUGrockLauncher.Services
 {
     public static partial class AddonManagerService
     {
@@ -495,16 +496,23 @@ namespace BUGrockLauncher
                     return;
                 }
 
-                // Fallback: extract from embedded assembly resource
+                // Extract from embedded assembly resource (with path-traversal protection)
                 var asm = System.Reflection.Assembly.GetExecutingAssembly();
                 using var resStream = asm.GetManifestResourceStream("BUGrockLauncher.Assets.DefaultPacks.BUG_Guy_Family.mcpack");
                 if (resStream != null)
                 {
+                    string fullDestDir = Path.GetFullPath(destinationFolder);
+                    if (!fullDestDir.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+                    {
+                        fullDestDir += Path.DirectorySeparatorChar;
+                    }
+
                     using var archive = new ZipArchive(resStream, ZipArchiveMode.Read);
                     foreach (var entry in archive.Entries)
                     {
                         if (string.IsNullOrEmpty(entry.Name)) continue;
-                        string destinationPath = Path.Combine(destinationFolder, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
+                        string destinationPath = Path.GetFullPath(Path.Combine(destinationFolder, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
+                        if (!destinationPath.StartsWith(fullDestDir, StringComparison.OrdinalIgnoreCase)) continue;
                         string? dir = Path.GetDirectoryName(destinationPath);
                         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                         entry.ExtractToFile(destinationPath, overwrite: true);

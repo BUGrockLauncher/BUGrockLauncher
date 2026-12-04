@@ -5,7 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 
-namespace BUGrockLauncher
+namespace BUGrockLauncher.Helpers
 {
     public static class SteveHeadHelper
     {

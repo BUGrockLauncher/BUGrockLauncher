@@ -8,14 +8,15 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Linq;
+using BUGrockLauncher.Helpers;
 
-namespace BUGrockLauncher {
+namespace BUGrockLauncher.Services {
 
-    class BadUpdateIdentityException : ArgumentException {
+    public class BadUpdateIdentityException : ArgumentException {
         public BadUpdateIdentityException() : base("Bad updateIdentity") { }
     }
 
-    class VersionDownloader {
+    public class VersionDownloader {
 
         private readonly HttpClient _client = new HttpClient();
         private readonly WUProtocol _protocol = new WUProtocol();

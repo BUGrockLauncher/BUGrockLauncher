@@ -7,7 +7,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using BUGrockLauncher.Helpers;
-using BUGrockLauncher.WPFDataTypes;
+using BUGrockLauncher.Models;
 using Newtonsoft.Json;
 
 namespace BUGrockLauncher.Services

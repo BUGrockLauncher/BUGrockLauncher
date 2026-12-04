@@ -2,8 +2,8 @@ using System;
 using System.Runtime.InteropServices;
 using Windows.Security.Authentication.Web.Core;
 
-namespace BUGrockLauncher {
-    class WUTokenHelper {
+namespace BUGrockLauncher.Helpers {
+    public class WUTokenHelper {
 
         public static string GetWUToken() {
             try {

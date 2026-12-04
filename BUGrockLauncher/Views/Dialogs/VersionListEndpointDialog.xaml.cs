@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 
-namespace BUGrockLauncher
+namespace BUGrockLauncher.Views.Dialogs
 {
     public partial class VersionListEndpointDialog : Window
     {

@@ -2,7 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Input;
 
-namespace BUGrockLauncher {
+namespace BUGrockLauncher.Views.Dialogs {
     public partial class ThemedMessageBox : Window {
         public MessageBoxResult Result { get; private set; } = MessageBoxResult.None;
         private readonly MessageBoxButton _buttons;

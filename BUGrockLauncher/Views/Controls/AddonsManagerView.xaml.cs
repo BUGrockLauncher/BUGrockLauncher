@@ -1,27 +1,47 @@
-using System.Collections.ObjectModel;
-using System.Windows.Input;
-using Newtonsoft.Json.Linq;
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using BUGrockLauncher.Helpers;
+using BUGrockLauncher.Models;
+using BUGrockLauncher.Services;
+using BUGrockLauncher.Views.Dialogs;
+using Newtonsoft.Json.Linq;
+using Version = BUGrockLauncher.Models.Version;
 
-namespace BUGrockLauncher {
-    public partial class MainWindow {
+namespace BUGrockLauncher.Views.Controls {
+    public partial class AddonsManagerView : UserControl {
+        private Func<Version?>? _getActiveVersion;
+        private VersionList? _versions;
+        private Action? _backToPlay;
+
+        public AddonsManagerView() {
+            InitializeComponent();
+        }
+
+        public void Initialize(Func<Version?> getActiveVersion, VersionList versions, Action backToPlay) {
+            _getActiveVersion = getActiveVersion;
+            _versions = versions;
+            _backToPlay = backToPlay;
+        }
+
+        public void LoadData() {
+            LoadAddonsManagerData();
+        }
+
         #region Addon & Content Manager
         private List<DownloadedAddonItem> _allDownloadedAddons = new List<DownloadedAddonItem>();
         private List<TargetMinecraftVersion> _allTargetVersions = new List<TargetMinecraftVersion>();
 
-
         private void AddonsBackToPlayBtn_Click(object sender, RoutedEventArgs e) {
-            if (TabNavPlay != null) {
-                TabNavPlay.IsChecked = true;
-            }
+            _backToPlay?.Invoke();
         }
 
         private void AddonsRefreshBtn_Click(object sender, RoutedEventArgs e) {
@@ -61,7 +81,7 @@ namespace BUGrockLauncher {
                 if (AddonsCountStatusLabel != null) AddonsCountStatusLabel.Text = "Scanning downloaded addons...";
                 _allDownloadedAddons = await Task.Run(() => AddonManagerService.ScanDownloadedAddons());
 
-                var active = GetCurrentlyActiveVersion();
+                var active = _getActiveVersion?.Invoke();
                 _allTargetVersions = await Task.Run(() => AddonManagerService.ScanTargetVersions(active, _versions));
 
                 ApplyAddonsFilter();
@@ -116,7 +136,7 @@ namespace BUGrockLauncher {
                 if (VersionManagerLoadingOverlay != null) VersionManagerLoadingOverlay.Visibility = Visibility.Visible;
                 if (ManagedVersionsItemsControl != null) ManagedVersionsItemsControl.Visibility = Visibility.Collapsed;
 
-                var active = GetCurrentlyActiveVersion();
+                var active = _getActiveVersion?.Invoke();
                 _allManagedVersions = await Task.Run(() => AddonManagerService.ScanManagedVersions(active, _versions));
                 ApplyVersionManagerFilter();
             } catch (Exception ex) {

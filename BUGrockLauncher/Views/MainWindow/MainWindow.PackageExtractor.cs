@@ -10,11 +10,14 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Xml;
 using System.Xml.Linq;
-using BUGrockLauncher.WPFDataTypes;
+using BUGrockLauncher.Helpers;
+using BUGrockLauncher.Models;
+using BUGrockLauncher.Services;
+using BUGrockLauncher.Views.Dialogs;
 using Windows.ApplicationModel;
 using Windows.Management.Deployment;
 using Windows.System;
-using Version = BUGrockLauncher.WPFDataTypes.Version;
+using Version = BUGrockLauncher.Models.Version;
 
 namespace BUGrockLauncher {
     public partial class MainWindow {
@@ -244,9 +247,7 @@ namespace BUGrockLauncher {
 
                 if (res == MessageBoxResult.Yes) {
                     UserPrefs.AutoFetchDecryptionKeys = true;
-                    if (SettingsAutoKeysToggle != null) {
-                        SettingsAutoKeysToggle.IsChecked = true;
-                    }
+                    SettingsViewGrid?.SetAutoKeysChecked(true);
                     RewritePrefs();
                 } else if (res == MessageBoxResult.Cancel) {
                     return false;

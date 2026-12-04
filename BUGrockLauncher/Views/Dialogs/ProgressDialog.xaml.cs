@@ -1,6 +1,6 @@
 using System.Windows;
 
-namespace BUGrockLauncher {
+namespace BUGrockLauncher.Views.Dialogs {
     /// <summary>
     /// Interaction logic for ProgressDialog.xaml
     /// </summary>

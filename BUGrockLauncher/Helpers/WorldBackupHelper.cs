@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text.RegularExpressions;
+using BUGrockLauncher.Models;
 using BUGrockLauncher.Services;
 
 namespace BUGrockLauncher.Helpers

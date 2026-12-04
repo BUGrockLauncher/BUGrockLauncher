@@ -8,12 +8,14 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
-using BUGrockLauncher.WPFDataTypes;
+using BUGrockLauncher.Helpers;
+using BUGrockLauncher.Services;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Version = BUGrockLauncher.Models.Version;
 
-namespace BUGrockLauncher {
-    public class VersionList : ObservableCollection<WPFDataTypes.Version> {
+namespace BUGrockLauncher.Models {
+    public class VersionList : ObservableCollection<Version> {
 
         public string VersionsApiUWP { get; set; }
         public string VersionsApiGDK { get; set; }
@@ -49,21 +51,21 @@ namespace BUGrockLauncher {
             }
             if (e.OldItems != null) {
                 foreach (var item in e.OldItems) {
-                    if (item is WPFDataTypes.Version version) {
+                    if (item is Version version) {
                         version.PropertyChanged -= _versionPropertyChangedHandler;
                     }
                 }
             }
             if (e.NewItems != null) {
                 foreach (var item in e.NewItems) {
-                    if (item is WPFDataTypes.Version version) {
+                    if (item is Version version) {
                         version.PropertyChanged += _versionPropertyChangedHandler;
                     }
                 }
             }
         }
 
-        public void AddRange(IEnumerable<WPFDataTypes.Version> items) {
+        public void AddRange(IEnumerable<Version> items) {
             CheckReentrancy();
             foreach (var item in items) {
                 item.PropertyChanged += _versionPropertyChangedHandler;
@@ -76,7 +78,7 @@ namespace BUGrockLauncher {
 
         private void ParseListUWP(JArray? data, bool isCache) {
             if (data == null) return;
-            var list = new List<WPFDataTypes.Version>();
+            var list = new List<Version>();
             // ([name, uuid, versionType])[]
             foreach (JArray o in data.AsEnumerable().Reverse()) {
                 if (o.Count < 3) continue;
@@ -88,14 +90,14 @@ namespace BUGrockLauncher {
                 int versionType = o[2].Value<int>();
                 if (!Enum.IsDefined(typeof(VersionType), versionType) || versionType == (int)VersionType.Imported)
                     continue;
-                list.Add(new WPFDataTypes.Version(uuid, name, (VersionType)versionType, isNew, _commands, PackageType.UWP, null));
+                list.Add(new Version(uuid, name, (VersionType)versionType, isNew, _commands, PackageType.UWP, null));
             }
             AddRange(list);
         }
 
         private void ParseListGDK(JObject? data, bool isCache, VersionType versionType) {
             if (data == null) return;
-            var list = new List<WPFDataTypes.Version>();
+            var list = new List<Version>();
             foreach (var keyValue in data.Properties().Reverse()) {
                 string versionName = keyValue.Name;
                 if (keyValue.Value is not JArray urls) continue;
@@ -111,7 +113,7 @@ namespace BUGrockLauncher {
                 bool exists = !_dbVersions.Add(versionName);
                 bool isNew = !exists && !isCache;
 
-                list.Add(new WPFDataTypes.Version(WPFDataTypes.Version.UNKNOWN_UUID, versionName, versionType, isNew, _commands, PackageType.GDK, downloadUrls));
+                list.Add(new Version(Version.UNKNOWN_UUID, versionName, versionType, isNew, _commands, PackageType.GDK, downloadUrls));
             }
             AddRange(list);
         }
@@ -199,14 +201,14 @@ namespace BUGrockLauncher {
             ParseListUWP(parsed, false);
         }
 
-        public WPFDataTypes.Version AddEntry(string name, string path, PackageType packageType) {
+        public Version AddEntry(string name, string path, PackageType packageType) {
             string cleanName = name;
             if (cleanName.EndsWith(".appx", StringComparison.OrdinalIgnoreCase)) {
                 cleanName = cleanName.Substring(0, cleanName.Length - 5);
             } else if (cleanName.EndsWith(".msixvc", StringComparison.OrdinalIgnoreCase)) {
                 cleanName = cleanName.Substring(0, cleanName.Length - 7);
             }
-            var result = new WPFDataTypes.Version(cleanName, path, _commands, packageType);
+            var result = new Version(cleanName, path, _commands, packageType);
             Add(result);
             return result;
         }

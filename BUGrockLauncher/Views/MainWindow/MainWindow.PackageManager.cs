@@ -8,9 +8,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using BUGrockLauncher.WPFDataTypes;
-using BUGrockLauncher.Services;
+using BUGrockLauncher.Commands;
 using BUGrockLauncher.Helpers;
+using BUGrockLauncher.Models;
+using BUGrockLauncher.Services;
 using BUGrockLauncher.Views.Dialogs;
 using Windows.ApplicationModel;
 using Windows.Foundation;
@@ -18,7 +19,7 @@ using Windows.Management.Core;
 using Windows.Management.Deployment;
 using Windows.Storage;
 using Windows.System;
-using Version = BUGrockLauncher.WPFDataTypes.Version;
+using Version = BUGrockLauncher.Models.Version;
 
 namespace BUGrockLauncher {
     public partial class MainWindow {
@@ -520,7 +521,7 @@ namespace BUGrockLauncher {
                         "Your worlds will be visible to UWP versions, but GDK versions won't see them unless you move them back manually.\n\n" +
                         "Please delete the following file manually: " + uwpMigrationDat +
                         "\n\nAlternatively, you can copy your worlds back to the GDK folder next time you run a GDK version." +
-                        "\nYour worlds are currently located at: " + uwpDataDir +
+                        "\nYour worlds are currently located at: " + uwpDataDir,
                         "Data migration notice"
                     );
                     return false;

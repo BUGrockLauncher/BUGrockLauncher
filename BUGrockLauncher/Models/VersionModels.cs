@@ -5,17 +5,16 @@ using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using BUGrockLauncher.Helpers;
 
-namespace BUGrockLauncher {
+namespace BUGrockLauncher.Models {
 
-    struct MinecraftPackageFamilies {
+    public struct MinecraftPackageFamilies {
         public const string MINECRAFT = "Microsoft.MinecraftUWP_8wekyb3d8bbwe";
         public const string MINECRAFT_PREVIEW = "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe";
     }
 
-    namespace WPFDataTypes {
-
-        public class NotifyPropertyChangedBase : INotifyPropertyChanged {
+    public class NotifyPropertyChangedBase : INotifyPropertyChanged {
 
             public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -170,19 +169,7 @@ namespace BUGrockLauncher {
                 }
             }
 
-            public static int[] ParseVersionParts(string? v) {
-                if (string.IsNullOrEmpty(v)) return Array.Empty<int>();
-                try {
-                    var matches = System.Text.RegularExpressions.Regex.Matches(v, @"\d+");
-                    var list = new int[matches.Count];
-                    for (int i = 0; i < matches.Count; i++) {
-                        int.TryParse(matches[i].Value, out list[i]);
-                    }
-                    return list;
-                } catch {
-                    return Array.Empty<int>();
-                }
-            }
+            public static int[] ParseVersionParts(string? v) => VersionComparerHelper.ParseVersionParts(v);
 
             public string? InstanceId { get; set; }
             public string? CustomInstanceName { get; set; }
@@ -270,8 +257,8 @@ namespace BUGrockLauncher {
                 }
                 var newer = allVersions
                     .Where(o => !o.IsInstance && o.VersionType == this.VersionType && o.PackageType == this.PackageType)
-                    .Where(o => CompareVersionStrings(o.Name, this.Name) > 0)
-                    .OrderByDescending(o => o.Name, Comparer<string>.Create(CompareVersionStrings))
+                    .Where(o => VersionComparerHelper.CompareVersionStrings(o.Name, this.Name) > 0)
+                    .OrderByDescending(o => o.Name, Comparer<string>.Create(VersionComparerHelper.CompareVersionStrings))
                     .FirstOrDefault();
 
                 if (newer != null) {
@@ -280,25 +267,6 @@ namespace BUGrockLauncher {
                 } else {
                     CanUpgrade = false;
                     UpgradeTargetVersion = null;
-                }
-            }
-
-            private static int CompareVersionStrings(string v1, string v2) {
-                if (string.Equals(v1, v2, StringComparison.OrdinalIgnoreCase)) return 0;
-                if (string.IsNullOrEmpty(v1)) return -1;
-                if (string.IsNullOrEmpty(v2)) return 1;
-                try {
-                    var matches1 = System.Text.RegularExpressions.Regex.Matches(v1, @"\d+");
-                    var matches2 = System.Text.RegularExpressions.Regex.Matches(v2, @"\d+");
-                    int count = Math.Max(matches1.Count, matches2.Count);
-                    for (int i = 0; i < count; i++) {
-                        int val1 = i < matches1.Count ? int.Parse(matches1[i].Value) : 0;
-                        int val2 = i < matches2.Count ? int.Parse(matches2[i].Value) : 0;
-                        if (val1 != val2) return val1.CompareTo(val2);
-                    }
-                    return 0;
-                } catch {
-                    return string.Compare(v1, v2, StringComparison.OrdinalIgnoreCase);
                 }
             }
 
@@ -532,28 +500,9 @@ namespace BUGrockLauncher {
                 return v1.PackageType.CompareTo(v2.PackageType);
             }
 
-            public static int CompareVersionParts(int[] p1, int[] p2) {
-                int len = Math.Max(p1.Length, p2.Length);
-                for (int i = 0; i < len; i++) {
-                    int n1 = i < p1.Length ? p1[i] : 0;
-                    int n2 = i < p2.Length ? p2[i] : 0;
-                    if (n1 != n2) {
-                        return n1.CompareTo(n2);
-                    }
-                }
-                return 0;
-            }
+            public static int CompareVersionParts(int[] p1, int[] p2) => VersionComparerHelper.CompareVersionParts(p1, p2);
 
-            public static int CompareVersionStrings(string? v1, string? v2) {
-                if (string.Equals(v1, v2, StringComparison.OrdinalIgnoreCase)) return 0;
-                if (string.IsNullOrEmpty(v1)) return -1;
-                if (string.IsNullOrEmpty(v2)) return 1;
-
-                var p1 = Version.ParseVersionParts(v1);
-                var p2 = Version.ParseVersionParts(v2);
-                return CompareVersionParts(p1, p2);
-            }
+            public static int CompareVersionStrings(string? v1, string? v2) => VersionComparerHelper.CompareVersionStrings(v1, v2);
         }
 
-    }
 }
