@@ -35,8 +35,12 @@ namespace BUGrockLauncher {
                 if (!_isShowingUnhandledError) {
                     _isShowingUnhandledError = true;
                     try {
-                        ThemedMessageBox.Show("An unexpected error occurred:\n" + args.Exception.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                    } catch { }
+                        ThemedMessageBox.Show("An unexpected error occurred:\n" + args.Exception?.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    } catch {
+                        try {
+                            MessageBox.Show("An unexpected error occurred:\n" + args.Exception?.Message, "BUGrock Launcher - Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                        } catch { }
+                    }
                     finally {
                         _isShowingUnhandledError = false;
                     }

@@ -66,31 +66,29 @@ namespace BUGrockLauncher {
                         DiscordRpcService.UpdatePresence("Minecraft Bedrock", $"Launching {v.Name}...", inGame: true);
                     }
                     // Check if switching away from external Minecraft without prior confirmation
+                    bool wasAlreadyConfirmed = _externalSwitchWarningConfirmed;
+                    _externalSwitchWarningConfirmed = false;
                     if (!v.IsExternal) {
                         var currentActive = GetCurrentlyActiveVersion();
-                        if (currentActive != null && currentActive.IsExternal && currentActive != v) {
-                            if (_externalSwitchWarningConfirmed) {
-                                _externalSwitchWarningConfirmed = false;
-                            } else {
-                                bool confirmed = false;
-                                Dispatcher.Invoke(() => {
-                                    var res = ThemedMessageBox.Show(
-                                        $"Warning: An externally installed Minecraft ({currentActive.Name}) was detected.\n\n" +
-                                        "Installing or switching to this version will replace your external Minecraft installation. " +
-                                        "You will NOT be able to restore it unless you have its .appx package or re-download it from the Microsoft Store.\n\n" +
-                                        "Do you want to proceed?",
-                                        "External Minecraft Detected",
-                                        MessageBoxButton.YesNo,
-                                        MessageBoxImage.Warning
-                                    );
-                                    confirmed = (res == MessageBoxResult.Yes);
-                                });
+                        if (currentActive != null && currentActive.IsExternal && currentActive != v && !wasAlreadyConfirmed) {
+                            bool confirmed = false;
+                            Dispatcher.Invoke(() => {
+                                var res = ThemedMessageBox.Show(
+                                    $"Warning: An externally installed Minecraft ({currentActive.Name}) was detected.\n\n" +
+                                    "Installing or switching to this version will replace your external Minecraft installation. " +
+                                    "You will NOT be able to restore it unless you have its .appx package or re-download it from the Microsoft Store.\n\n" +
+                                    "Do you want to proceed?",
+                                    "External Minecraft Detected",
+                                    MessageBoxButton.YesNo,
+                                    MessageBoxImage.Warning
+                                );
+                                confirmed = (res == MessageBoxResult.Yes);
+                            });
 
-                                if (!confirmed) {
-                                    _hasLaunchTask = false;
-                                    HideHeroProgress();
-                                    return;
-                                }
+                            if (!confirmed) {
+                                _hasLaunchTask = false;
+                                HideHeroProgress();
+                                return;
                             }
                         }
                     }
@@ -199,6 +197,8 @@ namespace BUGrockLauncher {
                             throw new Exception("No packages found for package family " + v.GamePackageFamily);
                         }
                         Trace.WriteLine("App launch finished!");
+                        _selectedQuickPlayVersion = v;
+                        UpdateQuickPlayStatus();
                         OnMinecraftLaunched();
                     } catch (Exception e) {
                         Trace.WriteLine("App launch failed:\n" + e.ToString());
@@ -209,7 +209,8 @@ namespace BUGrockLauncher {
                         v.StateChangeInfo = null;
                         HideHeroProgress();
                     }
-                } catch {
+                } catch (Exception ex) {
+                    Trace.WriteLine("InvokeLaunch unexpected error:\n" + ex);
                     _hasLaunchTask = false;
                     v.StateChangeInfo = null;
                     HideHeroProgress();
@@ -627,7 +628,7 @@ namespace BUGrockLauncher {
 
             foreach (var pkg in new PackageManager().FindPackages(packageFamily)) {
                 string location = GetPackagePath(pkg);
-                if (location == gameDir && !updateManifest) {
+                if (!string.IsNullOrEmpty(location) && string.Equals(Path.GetFullPath(location), gameDir, StringComparison.OrdinalIgnoreCase) && !updateManifest) {
                     Trace.WriteLine("Skipping package removal - same path: " + pkg.Id.FullName + " " + location);
                     return;
                 }

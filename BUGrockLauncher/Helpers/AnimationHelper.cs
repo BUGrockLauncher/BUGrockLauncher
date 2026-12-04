@@ -54,6 +54,13 @@ namespace BUGrockLauncher.Helpers
         public static readonly IEasingFunction DefaultEaseInOut = new QuadraticEase { EasingMode = EasingMode.EaseInOut };
         public static readonly IEasingFunction SoftBackEase = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 };
 
+        static AnimationHelper()
+        {
+            if (DefaultEaseOut is Freezable f1 && f1.CanFreeze) f1.Freeze();
+            if (DefaultEaseInOut is Freezable f2 && f2.CanFreeze) f2.Freeze();
+            if (SoftBackEase is Freezable f3 && f3.CanFreeze) f3.Freeze();
+        }
+
         private static void RegisterScale(ScaleTransform st)
         {
             _trackedScales.Add(new WeakReference<ScaleTransform>(st));
@@ -104,6 +111,7 @@ namespace BUGrockLauncher.Helpers
 
         public static void AttachInteractiveScale(FrameworkElement element, double hoverScale = 1.025, double pressScale = 0.965)
         {
+            if (element is Window) return;
             element.RenderTransformOrigin = new Point(0.5, 0.5);
             ScaleTransform st;
             if (element.RenderTransform is ScaleTransform existing && !existing.IsFrozen)
@@ -489,7 +497,7 @@ namespace BUGrockLauncher.Helpers
         }
 
         // -------------------------------------------------------------
-        // Dialog Pop-In Animation (Scale + Fade)
+        // Dialog Pop-In Animation (Scale on Content + Fade on Window)
         // -------------------------------------------------------------
         public static void AnimateDialogIn(Window? window, double durationMs = 170)
         {
@@ -500,41 +508,74 @@ namespace BUGrockLauncher.Helpers
                 return;
             }
 
-            window.Opacity = 0.0;
-            window.RenderTransformOrigin = new Point(0.5, 0.5);
-            var st = new ScaleTransform(0.94, 0.94);
-            window.RenderTransform = st;
-
-            window.Loaded += (s, e) =>
+            try
             {
-                if (!IsActive)
+                // WPF throws InvalidOperationException if RenderTransform is assigned directly on a Window.
+                // Apply ScaleTransform to the root Content UIElement instead.
+                var contentElement = window.Content as UIElement;
+                ScaleTransform? st = null;
+                if (contentElement != null)
                 {
-                    window.Opacity = 1.0;
-                    st.ScaleX = 1.0;
-                    st.ScaleY = 1.0;
-                    return;
+                    contentElement.RenderTransformOrigin = new Point(0.5, 0.5);
+                    st = new ScaleTransform(0.94, 0.94);
+                    contentElement.RenderTransform = st;
                 }
 
-                var opacityAnim = new DoubleAnimation
-                {
-                    From = 0.0,
-                    To = 1.0,
-                    Duration = TimeSpan.FromMilliseconds(durationMs),
-                    EasingFunction = DefaultEaseOut
-                };
+                window.Opacity = 0.0;
 
-                var scaleAnim = new DoubleAnimation
+                window.Loaded += (s, e) =>
                 {
-                    From = 0.94,
-                    To = 1.0,
-                    Duration = TimeSpan.FromMilliseconds(durationMs),
-                    EasingFunction = SoftBackEase
-                };
+                    try
+                    {
+                        if (!IsActive)
+                        {
+                            window.Opacity = 1.0;
+                            if (st != null)
+                            {
+                                st.ScaleX = 1.0;
+                                st.ScaleY = 1.0;
+                            }
+                            return;
+                        }
 
-                window.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
-                st.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
-                st.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
-            };
+                        var opacityAnim = new DoubleAnimation
+                        {
+                            From = 0.0,
+                            To = 1.0,
+                            Duration = TimeSpan.FromMilliseconds(durationMs),
+                            EasingFunction = DefaultEaseOut
+                        };
+
+                        window.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
+
+                        if (st != null)
+                        {
+                            var scaleAnim = new DoubleAnimation
+                            {
+                                From = 0.94,
+                                To = 1.0,
+                                Duration = TimeSpan.FromMilliseconds(durationMs),
+                                EasingFunction = SoftBackEase
+                            };
+                            st.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
+                            st.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+                        }
+                    }
+                    catch
+                    {
+                        window.Opacity = 1.0;
+                        if (st != null)
+                        {
+                            st.ScaleX = 1.0;
+                            st.ScaleY = 1.0;
+                        }
+                    }
+                };
+            }
+            catch
+            {
+                window.Opacity = 1.0;
+            }
         }
     }
 }
