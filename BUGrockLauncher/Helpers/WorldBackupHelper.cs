@@ -4,9 +4,11 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using BUGrockLauncher.Models;
 using BUGrockLauncher.Services;
+using Newtonsoft.Json;
 
 namespace BUGrockLauncher.Helpers
 {
@@ -79,12 +81,38 @@ namespace BUGrockLauncher.Helpers
             return cleaned.Trim('_', '.');
         }
 
+        public static string CleanWorldDisplayName(string? rawName)
+        {
+            if (string.IsNullOrWhiteSpace(rawName)) return string.Empty;
+            // Strip Minecraft formatting codes like §a, §l, §r before sanitizing for filenames
+            string stripped = Regex.Replace(rawName, @"§.", string.Empty);
+            return SanitizeFileName(stripped);
+        }
+
+        public static string GetWorldZipRootName(WorldInfo world)
+        {
+            string cleanDisplay = CleanWorldDisplayName(world.DisplayName);
+            string folderId = world.FolderName?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(cleanDisplay) ||
+                string.Equals(cleanDisplay, folderId, StringComparison.OrdinalIgnoreCase))
+            {
+                return string.IsNullOrWhiteSpace(folderId) ? "World" : folderId;
+            }
+            return string.IsNullOrWhiteSpace(folderId) ? cleanDisplay : $"{cleanDisplay}_{folderId}";
+        }
+
         public static void CleanAndOrganizeBackupsDirectory()
         {
             try
             {
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
                 string rootBackups = BackupsDirectory;
+
+                // Clean up any orphaned .tmp files left from interrupted atomic updates
+                foreach (var tmpFile in Directory.GetFiles(rootBackups, "*.zip.tmp", SearchOption.TopDirectoryOnly))
+                {
+                    try { File.Delete(tmpFile); } catch { }
+                }
 
                 // 1. Migrate legacy "Backups instances" folder if it exists
                 string legacyInstancesDir = Path.Combine(baseDir, "Backups instances");
@@ -493,18 +521,317 @@ namespace BUGrockLauncher.Helpers
             catch { return 0; }
         }
 
+        private const string BackupIndexEntryName = ".bugrock_backup_index.json";
+
+        private class WorldBackupFingerprint
+        {
+            public string FolderId { get; set; } = string.Empty;
+            public string ZipRootFolder { get; set; } = string.Empty;
+            public string DisplayName { get; set; } = string.Empty;
+            public int FileCount { get; set; }
+            public long TotalSizeBytes { get; set; }
+            public long LatestWriteUtcTicks { get; set; }
+            public DateTime BackedUpAtUtc { get; set; }
+        }
+
+        private class BackupArchiveManifest
+        {
+            public int SchemaVersion { get; set; } = 1;
+            public string VersionName { get; set; } = string.Empty;
+            public Dictionary<string, WorldBackupFingerprint> Worlds { get; set; } =
+                new Dictionary<string, WorldBackupFingerprint>(StringComparer.OrdinalIgnoreCase);
+        }
+
         public class OrganizedBackupResult
         {
             public int TotalWorlds { get; set; }
+            public int SkippedWorlds { get; set; }
+            public int DetectedWorlds => TotalWorlds + SkippedWorlds;
             public int TotalVersions { get; set; }
+            public int SkippedVersions { get; set; }
             public long TotalBytes { get; set; }
             public List<string> CreatedArchives { get; set; } = new List<string>();
+            public List<string> UpToDateArchives { get; set; } = new List<string>();
+        }
+
+        private static WorldBackupFingerprint ComputeWorldFingerprint(WorldInfo world)
+        {
+            var fp = new WorldBackupFingerprint
+            {
+                FolderId = world.FolderName,
+                ZipRootFolder = GetWorldZipRootName(world),
+                DisplayName = world.DisplayName,
+                BackedUpAtUtc = DateTime.UtcNow
+            };
+
+            try
+            {
+                var dirInfo = new DirectoryInfo(world.FullPath);
+                if (!dirInfo.Exists) return fp;
+
+                int count = 0;
+                long totalSize = 0;
+                long maxTicks = 0;
+
+                foreach (var fi in dirInfo.EnumerateFiles("*", SearchOption.AllDirectories))
+                {
+                    count++;
+                    totalSize += fi.Length;
+                    long ticks = fi.LastWriteTimeUtc.Ticks;
+                    if (ticks > maxTicks) maxTicks = ticks;
+                }
+
+                fp.FileCount = count;
+                fp.TotalSizeBytes = totalSize;
+                fp.LatestWriteUtcTicks = maxTicks;
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"ComputeWorldFingerprint warning for {world.FullPath}: {ex.Message}");
+            }
+
+            return fp;
+        }
+
+        private static (BackupArchiveManifest manifest, HashSet<string> topLevelFolders, Dictionary<string, (int files, long size, long maxUtcTicks)> legacyFolderStats)
+            InspectExistingArchive(string zipPath)
+        {
+            var manifest = new BackupArchiveManifest();
+            var topFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var folderStats = new Dictionary<string, (int files, long size, long maxUtcTicks)>(StringComparer.OrdinalIgnoreCase);
+
+            if (!File.Exists(zipPath)) return (manifest, topFolders, folderStats);
+
+            try
+            {
+                using var fs = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var archive = new ZipArchive(fs, ZipArchiveMode.Read, false);
+
+                var indexEntry = archive.GetEntry(BackupIndexEntryName);
+                if (indexEntry != null)
+                {
+                    using var sr = new StreamReader(indexEntry.Open(), Encoding.UTF8);
+                    var parsed = JsonConvert.DeserializeObject<BackupArchiveManifest>(sr.ReadToEnd());
+                    if (parsed != null)
+                    {
+                        manifest = parsed;
+                        manifest.Worlds = new Dictionary<string, WorldBackupFingerprint>(
+                            parsed.Worlds ?? new Dictionary<string, WorldBackupFingerprint>(),
+                            StringComparer.OrdinalIgnoreCase);
+                    }
+                }
+
+                foreach (var entry in archive.Entries)
+                {
+                    if (string.Equals(entry.FullName, BackupIndexEntryName, StringComparison.OrdinalIgnoreCase)) continue;
+                    int slashIdx = entry.FullName.IndexOf('/');
+                    if (slashIdx <= 0) continue;
+
+                    string top = entry.FullName.Substring(0, slashIdx);
+                    topFolders.Add(top);
+
+                    if (!string.IsNullOrEmpty(entry.Name))
+                    {
+                        folderStats.TryGetValue(top, out var cur);
+                        long entryTicks = entry.LastWriteTime.UtcDateTime.Ticks;
+                        folderStats[top] = (cur.files + 1, cur.size + entry.Length, Math.Max(cur.maxUtcTicks, entryTicks));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"InspectExistingArchive warning for {zipPath}: {ex.Message}");
+                return (new BackupArchiveManifest(), new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                    new Dictionary<string, (int, long, long)>(StringComparer.OrdinalIgnoreCase));
+            }
+
+            return (manifest, topFolders, folderStats);
+        }
+
+        private static string? FindMatchingExistingZipFolder(
+            string folderId,
+            BackupArchiveManifest manifest,
+            HashSet<string> topLevelFolders)
+        {
+            if (manifest.Worlds.TryGetValue(folderId, out var prev) &&
+                !string.IsNullOrWhiteSpace(prev.ZipRootFolder) &&
+                topLevelFolders.Contains(prev.ZipRootFolder))
+            {
+                return prev.ZipRootFolder;
+            }
+
+            string suffix = "_" + folderId;
+            return topLevelFolders.FirstOrDefault(f =>
+                string.Equals(f, folderId, StringComparison.OrdinalIgnoreCase) ||
+                f.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static (int updatedCount, int skippedCount, long archiveBytes, bool archiveModified) SyncVersionWorldsArchive(
+            string versionDisplayName,
+            string destZipPath,
+            List<WorldInfo> worlds,
+            IProgress<string>? progress)
+        {
+            if (worlds.Count == 0) return (0, 0, 0, false);
+
+            var (existingManifest, existingTopFolders, legacyStats) = InspectExistingArchive(destZipPath);
+            bool existingArchiveValid = File.Exists(destZipPath) && existingTopFolders.Count > 0;
+
+            var worldsToWrite = new List<(WorldInfo world, WorldBackupFingerprint fp, string? previousZipFolder)>();
+            var prefixesToReplace = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int skipped = 0;
+
+            foreach (var world in worlds)
+            {
+                var currentFp = ComputeWorldFingerprint(world);
+                string? matchedZipFolder = existingArchiveValid
+                    ? FindMatchingExistingZipFolder(world.FolderName, existingManifest, existingTopFolders)
+                    : null;
+
+                bool isUnchanged = false;
+                if (existingArchiveValid && !string.IsNullOrEmpty(matchedZipFolder))
+                {
+                    if (existingManifest.Worlds.TryGetValue(world.FolderName, out var prevFp))
+                    {
+                        isUnchanged =
+                            prevFp.FileCount == currentFp.FileCount &&
+                            prevFp.TotalSizeBytes == currentFp.TotalSizeBytes &&
+                            prevFp.LatestWriteUtcTicks == currentFp.LatestWriteUtcTicks &&
+                            string.Equals(prevFp.ZipRootFolder, currentFp.ZipRootFolder, StringComparison.OrdinalIgnoreCase);
+                    }
+                    else if (legacyStats.TryGetValue(matchedZipFolder, out var stat))
+                    {
+                        // Fallback check for archives created before .bugrock_backup_index.json existed (2-second ZIP DOS timestamp tolerance)
+                        long tickDiff = Math.Abs(stat.maxUtcTicks - currentFp.LatestWriteUtcTicks);
+                        isUnchanged =
+                            stat.files == currentFp.FileCount &&
+                            stat.size == currentFp.TotalSizeBytes &&
+                            tickDiff <= TimeSpan.FromSeconds(2).Ticks &&
+                            string.Equals(matchedZipFolder, currentFp.ZipRootFolder, StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+
+                if (isUnchanged)
+                {
+                    skipped++;
+                }
+                else
+                {
+                    worldsToWrite.Add((world, currentFp, matchedZipFolder));
+                    if (!string.IsNullOrEmpty(matchedZipFolder))
+                    {
+                        prefixesToReplace.Add(matchedZipFolder);
+                    }
+                    prefixesToReplace.Add(currentFp.ZipRootFolder);
+                }
+            }
+
+            // All worlds are already backed up and completely unchanged -> skip rewriting the archive!
+            if (worldsToWrite.Count == 0 && existingArchiveValid)
+            {
+                long existingSize = new FileInfo(destZipPath).Length;
+                return (0, skipped, existingSize, false);
+            }
+
+            string? destDir = Path.GetDirectoryName(destZipPath);
+            if (!string.IsNullOrEmpty(destDir) && !Directory.Exists(destDir))
+            {
+                Directory.CreateDirectory(destDir);
+            }
+
+            // Atomic update via temporary .tmp archive in the same directory so a crash or power cut never corrupts existing backups
+            string tempZipPath = destZipPath + ".tmp";
+            if (File.Exists(tempZipPath))
+            {
+                try { File.Delete(tempZipPath); } catch { }
+            }
+
+            var updatedManifest = new BackupArchiveManifest
+            {
+                SchemaVersion = 1,
+                VersionName = versionDisplayName,
+                Worlds = new Dictionary<string, WorldBackupFingerprint>(existingManifest.Worlds, StringComparer.OrdinalIgnoreCase)
+            };
+
+            try
+            {
+                using (var outFs = new FileStream(tempZipPath, FileMode.Create, FileAccess.Write, FileShare.None, 131072))
+                using (var outArchive = new ZipArchive(outFs, ZipArchiveMode.Create, false))
+                {
+                    // 1. Preserve all unchanged worlds AND any previously backed-up worlds deleted from the game
+                    if (existingArchiveValid)
+                    {
+                        byte[] copyBuf = new byte[131072];
+                        using var inFs = new FileStream(destZipPath, FileMode.Open, FileAccess.Read, FileShare.Read, 131072);
+                        using var inArchive = new ZipArchive(inFs, ZipArchiveMode.Read, false);
+
+                        foreach (var oldEntry in inArchive.Entries)
+                        {
+                            if (string.Equals(oldEntry.FullName, BackupIndexEntryName, StringComparison.OrdinalIgnoreCase)) continue;
+
+                            int slashIdx = oldEntry.FullName.IndexOf('/');
+                            string top = slashIdx > 0 ? oldEntry.FullName.Substring(0, slashIdx) : string.Empty;
+                            if (!string.IsNullOrEmpty(top) && prefixesToReplace.Contains(top))
+                            {
+                                continue;
+                            }
+
+                            if (string.IsNullOrEmpty(oldEntry.Name))
+                            {
+                                outArchive.CreateEntry(oldEntry.FullName);
+                                continue;
+                            }
+
+                            string ext = Path.GetExtension(oldEntry.Name);
+                            bool isPreCompressed = ext.Equals(".ldb", StringComparison.OrdinalIgnoreCase) ||
+                                                   ext.Equals(".log", StringComparison.OrdinalIgnoreCase);
+                            var newEntry = outArchive.CreateEntry(
+                                oldEntry.FullName,
+                                isPreCompressed ? CompressionLevel.NoCompression : CompressionLevel.Fastest);
+                            newEntry.LastWriteTime = oldEntry.LastWriteTime;
+
+                            using var srcStream = oldEntry.Open();
+                            using var dstStream = newEntry.Open();
+                            int read;
+                            while ((read = srcStream.Read(copyBuf, 0, copyBuf.Length)) > 0)
+                            {
+                                dstStream.Write(copyBuf, 0, read);
+                            }
+                        }
+                    }
+
+                    // 2. Write only new or modified worlds
+                    for (int i = 0; i < worldsToWrite.Count; i++)
+                    {
+                        var (w, fp, _) = worldsToWrite[i];
+                        progress?.Report($"({i + 1}/{worldsToWrite.Count}) {w.DisplayName}");
+                        AddWorldDirectoryToZip(outArchive, w.FullPath, fp.ZipRootFolder);
+                        updatedManifest.Worlds[w.FolderName] = fp;
+                    }
+
+                    // 3. Write fingerprint manifest inside the archive
+                    var manifestEntry = outArchive.CreateEntry(BackupIndexEntryName, CompressionLevel.Fastest);
+                    using (var sw = new StreamWriter(manifestEntry.Open(), new UTF8Encoding(false)))
+                    {
+                        sw.Write(JsonConvert.SerializeObject(updatedManifest, Formatting.Indented));
+                    }
+                }
+
+                // Atomic swap into final destination
+                File.Move(tempZipPath, destZipPath, overwrite: true);
+                long finalSize = File.Exists(destZipPath) ? new FileInfo(destZipPath).Length : 0;
+                return (worldsToWrite.Count, skipped, finalSize, true);
+            }
+            catch
+            {
+                try { if (File.Exists(tempZipPath)) File.Delete(tempZipPath); } catch { }
+                throw;
+            }
         }
 
         /// <summary>
-        /// Backs up all worlds organized by version.
-        /// Each version receives a dedicated ZIP archive named with its name and version number,
-        /// placed inside an organized subfolder in Backups\.
+        /// Backs up all worlds organized by version into a single archive per version (Backups\&lt;VersionName&gt;.zip).
+        /// Skips worlds that are already backed up and unchanged; incrementally updates modified/new worlds atomically.
         /// </summary>
         public static OrganizedBackupResult BackupAllVersionsOrganized(IProgress<string>? progress = null)
         {
@@ -514,28 +841,29 @@ namespace BUGrockLauncher.Helpers
             if (groups.Count == 0) return result;
 
             string rootBackups = BackupsDirectory;
-            string timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
 
             for (int gIdx = 0; gIdx < groups.Count; gIdx++)
             {
                 var group = groups[gIdx];
-                string folderName = group.SafeFolderName;
-                string versionDir = Path.Combine(rootBackups, folderName);
-                if (!Directory.Exists(versionDir)) Directory.CreateDirectory(versionDir);
+                string versionArchiveName = group.SafeFolderName;
+                string zipPath = Path.Combine(rootBackups, $"{versionArchiveName}.zip");
 
-                string zipName = $"{folderName}_Worlds_{timestamp}.zip";
-                string zipPath = Path.Combine(versionDir, zipName);
+                progress?.Report($"[{gIdx + 1}/{groups.Count}] Checking {versionArchiveName} ({group.Worlds.Count} worlds)...");
 
-                progress?.Report($"[{gIdx + 1}/{groups.Count}] Packaging {folderName} ({group.Worlds.Count} worlds)...");
+                var (updated, skipped, zipSize, modified) = SyncVersionWorldsArchive(versionArchiveName, zipPath, group.Worlds, progress);
+                result.SkippedWorlds += skipped;
 
-                int worldsInZip = CreateZipFromWorlds(zipPath, group.Worlds, progress);
-                if (worldsInZip > 0 && File.Exists(zipPath))
+                if (modified && updated > 0 && File.Exists(zipPath))
                 {
-                    long zipSize = new FileInfo(zipPath).Length;
-                    result.TotalWorlds += worldsInZip;
+                    result.TotalWorlds += updated;
                     result.TotalVersions++;
                     result.TotalBytes += zipSize;
                     result.CreatedArchives.Add(zipPath);
+                }
+                else if (skipped > 0 && File.Exists(zipPath))
+                {
+                    result.SkippedVersions++;
+                    result.UpToDateArchives.Add(zipPath);
                 }
             }
 
@@ -543,7 +871,8 @@ namespace BUGrockLauncher.Helpers
         }
 
         /// <summary>
-        /// Backs up worlds for a specific version being launched.
+        /// Backs up worlds for a specific version being launched into Backups\&lt;VersionName&gt;.zip.
+        /// Only writes if one or more worlds are new or modified since the last backup.
         /// </summary>
         public static (int count, long size, string zipPath) BackupWorldsForSpecificVersion(
             string versionName,
@@ -596,17 +925,11 @@ namespace BUGrockLauncher.Helpers
                 Worlds = worlds
             };
 
-            string folderName = group.SafeFolderName;
-            string versionDir = Path.Combine(BackupsDirectory, folderName);
-            if (!Directory.Exists(versionDir)) Directory.CreateDirectory(versionDir);
+            string versionArchiveName = group.SafeFolderName;
+            string zipPath = Path.Combine(BackupsDirectory, $"{versionArchiveName}.zip");
 
-            string timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
-            string zipName = $"{folderName}_Worlds_{timestamp}.zip";
-            string zipPath = Path.Combine(versionDir, zipName);
-
-            int count = CreateZipFromWorlds(zipPath, worlds, progress);
-            long size = File.Exists(zipPath) ? new FileInfo(zipPath).Length : 0;
-            return (count, size, zipPath);
+            var (updated, _, zipSize, _) = SyncVersionWorldsArchive(versionArchiveName, zipPath, worlds, progress);
+            return (updated, zipSize, zipPath);
         }
 
         /// <summary>
@@ -622,28 +945,8 @@ namespace BUGrockLauncher.Helpers
         private static int CreateZipFromWorlds(string destZipPath, List<WorldInfo> worlds, IProgress<string>? progress)
         {
             if (worlds.Count == 0) return 0;
-            int count = 0;
-
-            // Stream directly into ZipArchive with fast 128KB buffer
-            using (var zipStream = new FileStream(destZipPath, FileMode.Create, FileAccess.Write, FileShare.None, 131072))
-            using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, false))
-            {
-                for (int i = 0; i < worlds.Count; i++)
-                {
-                    var w = worlds[i];
-                    progress?.Report($"({i + 1}/{worlds.Count}) {w.DisplayName}");
-
-                    // Clean folder name inside zip: "WorldName_FolderName"
-                    string safeDisplayName = SanitizeFileName(w.DisplayName);
-                    if (string.IsNullOrEmpty(safeDisplayName)) safeDisplayName = w.FolderName;
-                    string zipRoot = $"{safeDisplayName}_{w.FolderName}";
-
-                    AddWorldDirectoryToZip(archive, w.FullPath, zipRoot);
-                    count++;
-                }
-            }
-
-            return count;
+            var (updated, _, _, _) = SyncVersionWorldsArchive(Path.GetFileNameWithoutExtension(destZipPath), destZipPath, worlds, progress);
+            return updated;
         }
 
         private static void AddWorldDirectoryToZip(ZipArchive archive, string sourceDirPath, string rootInZip)
@@ -699,6 +1002,7 @@ namespace BUGrockLauncher.Helpers
                         var compression = isPreCompressed ? CompressionLevel.NoCompression : CompressionLevel.Fastest;
 
                         var entry = archive.CreateEntry(entryName, compression);
+                        entry.LastWriteTime = file.LastWriteTime;
                         using (var inStream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 131072))
                         using (var outStream = entry.Open())
                         {
@@ -725,11 +1029,11 @@ namespace BUGrockLauncher.Helpers
                 if (!Directory.Exists(BackupsDirectory)) return (0, "No backups yet");
 
                 var files = new DirectoryInfo(BackupsDirectory).GetFiles("*.zip", SearchOption.AllDirectories)
-                    .OrderByDescending(f => f.CreationTime)
+                    .OrderByDescending(f => f.LastWriteTime)
                     .ToList();
 
                 if (files.Count == 0) return (0, "No backups yet");
-                return (files.Count, $"{files[0].CreationTime:yyyy-MM-dd HH:mm} ({files.Count} backups)");
+                return (files.Count, $"{files[0].LastWriteTime:yyyy-MM-dd HH:mm} ({files.Count} backups)");
             }
             catch
             {

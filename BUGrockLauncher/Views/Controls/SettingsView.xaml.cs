@@ -498,16 +498,31 @@ namespace BUGrockLauncher.Views.Controls
                 {
                     string sizeMb = (res.TotalBytes / 1024.0 / 1024.0).ToString("F2");
                     string archivesList = string.Join("\n", res.CreatedArchives.Select(p => $"• {Path.GetFileName(p)}"));
+                    string skippedNote = res.SkippedWorlds > 0
+                        ? $"\nSkipped {res.SkippedWorlds} unchanged world(s) (already backed up)."
+                        : string.Empty;
                     ThemedMessageBox.Show(
-                        $"Backed up {res.TotalWorlds} world(s) across {res.TotalVersions} version(s) successfully!\n" +
-                        $"Total size: {sizeMb} MB\n\n" +
-                        $"Organized Archives:\n{archivesList}\n\n" +
+                        $"Backed up / updated {res.TotalWorlds} world(s) across {res.TotalVersions} version(s) successfully!{skippedNote}\n" +
+                        $"Archive size: {sizeMb} MB\n\n" +
+                        $"Updated Archives:\n{archivesList}\n\n" +
                         $"Saved in:\n{WorldBackupHelper.BackupsDirectory}",
                         "Backup Complete",
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
 
                     WorldBackupHelper.OpenBackupsFolder();
+                }
+                else if (res.SkippedWorlds > 0)
+                {
+                    string archivesList = string.Join("\n", res.UpToDateArchives.Select(p => $"• {Path.GetFileName(p)}"));
+                    ThemedMessageBox.Show(
+                        $"All {res.SkippedWorlds} world(s) are already backed up and up to date!\n\n" +
+                        $"No changes were detected since the last backup, so nothing needed to be re-copied.\n\n" +
+                        $"Up-to-date Archives:\n{archivesList}\n\n" +
+                        $"Location:\n{WorldBackupHelper.BackupsDirectory}",
+                        "Already Up To Date",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
                 }
                 else
                 {
