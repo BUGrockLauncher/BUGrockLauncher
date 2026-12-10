@@ -98,7 +98,21 @@ namespace BUGrockLauncher {
         private static async Task<CoreWebView2Environment> GetSharedWebViewEnvironmentAsync() {
             if (_sharedEnvironment != null) return _sharedEnvironment;
             // Unified standard environment for both Servers List and In-App Browser (MCPEDL / CurseForge)
-            // Eliminates conflict 0x8007139F / black screen while disabling unused telemetry/features
+            // Stores WebView2 runtime profile & cache neatly inside <LauncherDir>\cache\webview2
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string webViewCacheDir = Path.Combine(baseDir, "cache", "webview2");
+            try {
+                string legacyWebViewDir = Path.Combine(baseDir, "BUGrock_Launcher.exe.WebView2");
+                if (Directory.Exists(legacyWebViewDir) && !Directory.Exists(webViewCacheDir)) {
+                    Directory.CreateDirectory(Path.Combine(baseDir, "cache"));
+                    Directory.Move(legacyWebViewDir, webViewCacheDir);
+                } else {
+                    Directory.CreateDirectory(webViewCacheDir);
+                }
+            } catch {
+                try { Directory.CreateDirectory(webViewCacheDir); } catch { }
+            }
+
             var options = new CoreWebView2EnvironmentOptions(
                 "--disable-features=Translate,MediaRouter,OptimizationHints " +
                 "--enable-features=VaapiVideoDecoder,CanvasOopRasterization " +
@@ -112,7 +126,7 @@ namespace BUGrockLauncher {
                 "--disable-background-timer-throttling " +
                 "--disable-background-media-suspend"
             );
-            _sharedEnvironment = await CoreWebView2Environment.CreateAsync(null, null, options);
+            _sharedEnvironment = await CoreWebView2Environment.CreateAsync(null, webViewCacheDir, options);
             return _sharedEnvironment;
         }
 

@@ -21,7 +21,7 @@ namespace BUGrockLauncher {
             try {
                 System.IO.Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
             } catch { }
-            Trace.Listeners.Add(new TextWriterTraceListener(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Log.txt")));
+            Trace.Listeners.Add(new SanitizingTraceListener(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Log.txt")));
             Trace.AutoFlush = true;
 
             DispatcherUnhandledException += (sender, args) => {

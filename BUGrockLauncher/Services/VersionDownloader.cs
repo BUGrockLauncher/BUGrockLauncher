@@ -69,16 +69,19 @@ namespace BUGrockLauncher.Services {
             }
         }
 
-        private async Task<string?> GetDownloadUrl(string updateIdentity, string revisionNumber, CancellationToken cancellationToken) {
+        private async Task<(string Url, string? FileDigest)?> GetDownloadLocation(string updateIdentity, string revisionNumber, CancellationToken cancellationToken) {
             try {
                 using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
                 XDocument result = await PostXmlAsync(_protocol.GetDownloadUrl(),
                     _protocol.BuildDownloadRequest(updateIdentity, revisionNumber), linkedCts.Token);
-                Trace.WriteLine($"GetDownloadUrl() response for updateIdentity {updateIdentity}, revision {revisionNumber}:\n{result}");
-                foreach (string s in _protocol.ExtractDownloadResponseUrls(result)) {
-                    if (s.StartsWith("http://tlu.dl.delivery.mp.microsoft.com/"))
-                        return s;
+                var locations = _protocol.ExtractDownloadLocations(result);
+                Trace.WriteLine($"GetDownloadLocation() resolved {locations.Length} FileLocation(s) for updateIdentity {updateIdentity}, revision {revisionNumber}.");
+                foreach (var loc in locations) {
+                    if (loc.Url.StartsWith("http://tlu.dl.delivery.mp.microsoft.com/", StringComparison.OrdinalIgnoreCase) ||
+                        loc.Url.StartsWith("https://tlu.dl.delivery.mp.microsoft.com/", StringComparison.OrdinalIgnoreCase)) {
+                        return loc;
+                    }
                 }
                 return null;
             } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
@@ -91,11 +94,17 @@ namespace BUGrockLauncher.Services {
         }
 
         public async Task DownloadAppx(string updateIdentity, string revisionNumber, string destination, DownloadProgress progress, CancellationToken cancellationToken) {
-            string? link = await GetDownloadUrl(updateIdentity, revisionNumber, cancellationToken);
-            if (link == null)
+            var loc = await GetDownloadLocation(updateIdentity, revisionNumber, cancellationToken);
+            if (loc == null || string.IsNullOrWhiteSpace(loc.Value.Url))
                 throw new BadUpdateIdentityException();
-            Trace.WriteLine("Resolved download link: " + link);
-            await DownloadFile(link, destination, progress, cancellationToken);
+
+            Trace.WriteLine($"Resolved APPX download link (FileDigest present: {!string.IsNullOrWhiteSpace(loc.Value.FileDigest)}): {loc.Value.Url}");
+            await DownloadFile(loc.Value.Url, destination, progress, cancellationToken);
+
+            if (!string.IsNullOrWhiteSpace(loc.Value.FileDigest)) {
+                PackageIntegrityVerifier.VerifyFileDigestOrThrow(destination, loc.Value.FileDigest);
+                Trace.WriteLine("APPX cryptographic FileDigest verification succeeded.");
+            }
         }
 
         public async Task DownloadMsixvc(List<string> downloadUrls, string destination, DownloadProgress progress, CancellationToken cancellationToken) {

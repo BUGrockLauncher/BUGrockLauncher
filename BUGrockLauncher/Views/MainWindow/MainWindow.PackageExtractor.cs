@@ -357,8 +357,7 @@ namespace BUGrockLauncher {
                     continue;
                 }
                 string destination = Path.Combine(to, Path.GetFileName(source));
-                Trace.WriteLine(source + " -> " + destination);
-                File.Copy(source, destination, true);
+                InstanceManager.CopyFileSafeWithoutEfs(source, destination);
             }
             foreach (var source in Directory.EnumerateDirectories(from)) {
                 string destination = Path.Combine(to, Path.GetFileName(source));
@@ -450,6 +449,18 @@ namespace BUGrockLauncher {
 
                 string installPath = "";
                 foreach (var pkg in new PackageManager().FindPackages(versionEntry.GamePackageFamily)) {
+                    if (pkg.SignatureKind == PackageSignatureKind.None ||
+                        !string.Equals(pkg.Id.PublisherId, "8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase)) {
+                        string sigInfo = $"SignatureKind={pkg.SignatureKind}, PublisherId={pkg.Id.PublisherId}";
+                        try { await UnregisterPackage(versionEntry.GamePackageFamily, versionEntry, skipBackup: true); } catch { }
+                        InstallError(
+                            "Security verification failed: This MSIXVC package is not signed by Microsoft Corporation.\nInstallation has been aborted to protect your PC.",
+                            "Untrusted MSIXVC package rejected: " + sigInfo,
+                            filePath,
+                            null
+                        );
+                        return false;
+                    }
                     if (installPath != "") {
                         InstallError(
                             "Minecraft is installed in multiple places, and the launcher doesn't know where to copy files from.\n" +
@@ -462,6 +473,7 @@ namespace BUGrockLauncher {
                     }
                     installPath = pkg.InstalledLocation.Path;
                 }
+                Trace.WriteLine("Verified Microsoft Store package signature on staged MSIXVC.");
                 Trace.WriteLine("Detected staging path: " + installPath);
                 string resolvedPath = LinkResolver.Resolve(installPath);
                 Trace.WriteLine("Symlink resolved as " + resolvedPath);
@@ -593,7 +605,19 @@ namespace BUGrockLauncher {
                         return false;
                     }
 
-                    Trace.WriteLine("Minecraft executable decrypted successfully");
+                    if (!PackageIntegrityVerifier.VerifyMicrosoftAuthenticode(exeTmpPath, out string sigReason)) {
+                        Trace.WriteLine("Decrypted exe failed Authenticode signature check: " + sigReason);
+                        try { File.Delete(exeTmpPath); } catch { }
+                        InstallError(
+                            "Security verification failed on decrypted Minecraft.Windows.exe: " + sigReason,
+                            "Authenticode signature verification failed",
+                            filePath,
+                            null
+                        );
+                        return false;
+                    }
+
+                    Trace.WriteLine("Minecraft executable decrypted and verified successfully");
 
                     cancellationToken.ThrowIfCancellationRequested();
 

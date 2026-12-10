@@ -80,14 +80,24 @@ namespace BUGrockLauncher.Services {
             return new XDocument(envelope);
         }
 
-        public string[] ExtractDownloadResponseUrls(XDocument doc) {
+        public (string Url, string? FileDigest)[] ExtractDownloadLocations(XDocument doc) {
             XmlNamespaceManager nsmgr = new XmlNamespaceManager(new NameTable());
             nsmgr.AddNamespace("s", "http://www.w3.org/2003/05/soap-envelope");
             nsmgr.AddNamespace("wu", "http://www.microsoft.com/SoftwareDistribution/Server/ClientWebService");
             XElement? result = doc.XPathSelectElement("/s:Envelope/s:Body/wu:GetExtendedUpdateInfo2Response/wu:GetExtendedUpdateInfo2Result", nsmgr);
             if (result == null)
-                return new string[0];
-            return result.XPathSelectElements("wu:FileLocations/wu:FileLocation/wu:Url", nsmgr).Select(u => u.Value).ToArray();
+                return Array.Empty<(string, string?)>();
+
+            return result.XPathSelectElements("wu:FileLocations/wu:FileLocation", nsmgr)
+                .Select(loc => (
+                    Url: loc.Element(wuclient + "Url")?.Value ?? string.Empty,
+                    FileDigest: loc.Element(wuclient + "FileDigest")?.Value))
+                .Where(x => !string.IsNullOrWhiteSpace(x.Url))
+                .ToArray();
+        }
+
+        public string[] ExtractDownloadResponseUrls(XDocument doc) {
+            return ExtractDownloadLocations(doc).Select(x => x.Url).ToArray();
         }
 
     }

@@ -565,7 +565,20 @@ namespace BUGrockLauncher.Services
                             Directory.CreateDirectory(systemDataFolder);
                             string backupFolder = Path.Combine(systemDataFolder, $"SystemData_GDK_Backup_{DateTime.Now:yyyy-MM-dd_HH-mm-ss_fff}");
                             Trace.WriteLine($"Backing up pre-existing system GDK folder from {systemGdkRoot} to {backupFolder}");
-                            CopyDirectoryRecursive(systemGdkRoot, backupFolder);
+                            try
+                            {
+                                CopyDirectoryRecursive(systemGdkRoot, backupFolder);
+                                if (!VerifyDirectoryCopyComplete(systemGdkRoot, backupFolder))
+                                {
+                                    throw new IOException("Backup verification failed: file count or byte size mismatch.");
+                                }
+                            }
+                            catch (Exception backupEx)
+                            {
+                                Trace.WriteLine($"Aborting GDK junction replacement to protect user data — backup failed: {backupEx.Message}");
+                                try { if (Directory.Exists(backupFolder)) Directory.Delete(backupFolder, true); } catch { }
+                                return false;
+                            }
                         }
 
                         try
@@ -624,7 +637,28 @@ namespace BUGrockLauncher.Services
                         if (seedIfInstanceEmpty && instanceEmpty)
                         {
                             Trace.WriteLine($"Seeding portable data from {targetPath} to {portableTarget}");
-                            CopyDirectoryRecursive(targetPath, portableTarget);
+                            try
+                            {
+                                CopyDirectoryRecursive(targetPath, portableTarget);
+                                if (!VerifyDirectoryCopyComplete(targetPath, portableTarget))
+                                {
+                                    throw new IOException("Seed verification failed: file count or byte size mismatch.");
+                                }
+                            }
+                            catch (Exception seedEx)
+                            {
+                                Trace.WriteLine($"Aborting junction creation to protect user data — seeding failed: {seedEx.Message}");
+                                try
+                                {
+                                    if (Directory.Exists(portableTarget))
+                                    {
+                                        Directory.Delete(portableTarget, true);
+                                        Directory.CreateDirectory(portableTarget);
+                                    }
+                                }
+                                catch { }
+                                return;
+                            }
                         }
                         else
                         {
@@ -632,7 +666,20 @@ namespace BUGrockLauncher.Services
                             Directory.CreateDirectory(systemDataFolder);
                             string backupFolder = Path.Combine(systemDataFolder, $"SystemData_Backup_{DateTime.Now:yyyy-MM-dd_HH-mm-ss_fff}");
                             Trace.WriteLine($"Backing up existing system data from {targetPath} to {backupFolder}");
-                            CopyDirectoryRecursive(targetPath, backupFolder);
+                            try
+                            {
+                                CopyDirectoryRecursive(targetPath, backupFolder);
+                                if (!VerifyDirectoryCopyComplete(targetPath, backupFolder))
+                                {
+                                    throw new IOException("System data backup verification failed: file count or byte size mismatch.");
+                                }
+                            }
+                            catch (Exception backupEx)
+                            {
+                                Trace.WriteLine($"Aborting junction creation to protect user data — backup failed: {backupEx.Message}");
+                                try { if (Directory.Exists(backupFolder)) Directory.Delete(backupFolder, true); } catch { }
+                                return;
+                            }
                         }
                     }
 
@@ -656,7 +703,7 @@ namespace BUGrockLauncher.Services
                 string dest = Path.Combine(targetDir, rel);
                 string? destFolder = Path.GetDirectoryName(dest);
                 if (!string.IsNullOrEmpty(destFolder)) Directory.CreateDirectory(destFolder);
-                File.Copy(file, dest, overwrite: true);
+                CopyFileSafeWithoutEfs(file, dest);
             }
         }
 
@@ -740,6 +787,80 @@ namespace BUGrockLauncher.Services
             return text.Replace("Minecraft-Preview-", "").Replace("Minecraft-", "").Trim();
         }
 
+        public static void CopyFileSafeWithoutEfs(string sourceFile, string destFile)
+        {
+            string? destFolder = Path.GetDirectoryName(destFile);
+            if (!string.IsNullOrEmpty(destFolder) && !Directory.Exists(destFolder))
+            {
+                Directory.CreateDirectory(destFolder);
+            }
+
+            if (File.Exists(destFile))
+            {
+                try
+                {
+                    var destAttrs = File.GetAttributes(destFile);
+                    if ((destAttrs & FileAttributes.ReadOnly) != 0)
+                    {
+                        File.SetAttributes(destFile, destAttrs & ~FileAttributes.ReadOnly);
+                    }
+                }
+                catch { }
+            }
+
+            bool isEncrypted = false;
+            try
+            {
+                isEncrypted = (File.GetAttributes(sourceFile) & FileAttributes.Encrypted) != 0;
+            }
+            catch { }
+
+            if (!isEncrypted)
+            {
+                try
+                {
+                    File.Copy(sourceFile, destFile, overwrite: true);
+                    return;
+                }
+                catch (IOException)
+                {
+                    // Fall back to stream copy when EFS or cross-volume attribute propagation fails (e.g. clientId.txt 0x80071770)
+                }
+            }
+
+            using (var inStream = new FileStream(sourceFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536))
+            using (var outStream = new FileStream(destFile, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            {
+                inStream.CopyTo(outStream, 65536);
+            }
+
+            try
+            {
+                File.SetLastWriteTimeUtc(destFile, File.GetLastWriteTimeUtc(sourceFile));
+            }
+            catch { }
+        }
+
+        private static bool VerifyDirectoryCopyComplete(string sourceDir, string targetDir)
+        {
+            if (!Directory.Exists(sourceDir)) return true;
+            if (!Directory.Exists(targetDir)) return false;
+
+            var srcFiles = Directory.GetFiles(sourceDir, "*.*", SearchOption.AllDirectories);
+            foreach (string srcFile in srcFiles)
+            {
+                string rel = Path.GetRelativePath(sourceDir, srcFile);
+                string dstFile = Path.Combine(targetDir, rel);
+                if (!File.Exists(dstFile)) return false;
+
+                long srcLen = new FileInfo(srcFile).Length;
+                long dstLen = new FileInfo(dstFile).Length;
+                if (srcLen != dstLen) return false;
+            }
+
+            return true;
+        }
+
         private static void CopyDirectoryRecursive(string sourceDir, string targetDir, Action<string, int>? progressCallback = null)
         {
             Directory.CreateDirectory(targetDir);
@@ -752,12 +873,7 @@ namespace BUGrockLauncher.Services
             {
                 string relPath = Path.GetRelativePath(sourceDir, file);
                 string destFile = Path.Combine(targetDir, relPath);
-                string? destFolder = Path.GetDirectoryName(destFile);
-                if (!string.IsNullOrEmpty(destFolder) && !Directory.Exists(destFolder))
-                {
-                    Directory.CreateDirectory(destFolder);
-                }
-                File.Copy(file, destFile, true);
+                CopyFileSafeWithoutEfs(file, destFile);
                 count++;
                 if (total > 0 && count % 20 == 0)
                 {

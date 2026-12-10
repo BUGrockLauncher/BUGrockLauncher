@@ -82,11 +82,25 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $liteZip = "BUGrock-Launcher-$tag-Lite-win-x64.zip"
           $fullZip = "BUGrock-Launcher-$tag-Full-Standalone-win-x64.zip"
+          $sumsFile = "SHA256SUMS.txt"
           Compress-Archive -Path "build_artifacts\Lite\*" -DestinationPath $liteZip -Force
           Compress-Archive -Path "build_artifacts\Standalone\*" -DestinationPath $fullZip -Force
+
+          $fullZipHash = (Get-FileHash -Algorithm SHA256 -Path $fullZip).Hash.ToLowerInvariant()
+          $liteZipHash = (Get-FileHash -Algorithm SHA256 -Path $liteZip).Hash.ToLowerInvariant()
+          $fullExeHash = (Get-FileHash -Algorithm SHA256 -Path "build_artifacts\Standalone\BUGrock_Launcher.exe").Hash.ToLowerInvariant()
+          $liteExeHash = (Get-FileHash -Algorithm SHA256 -Path "build_artifacts\Lite\BUGrock_Launcher.exe").Hash.ToLowerInvariant()
+
+          @(
+            "$fullZipHash  $fullZip",
+            "$liteZipHash  $liteZip",
+            "$fullExeHash  Standalone/BUGrock_Launcher.exe",
+            "$liteExeHash  Lite/BUGrock_Launcher.exe"
+          ) | Set-Content -Path $sumsFile -Encoding UTF8
+
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $fullZip $liteZip --clobber
+            gh release upload $tag $fullZip $liteZip $sumsFile --clobber
           } else {
-            gh release create $tag $fullZip $liteZip --title "BUGrock Launcher $tag" --generate-notes
+            gh release create $tag $fullZip $liteZip $sumsFile --title "BUGrock Launcher $tag" --generate-notes
           }

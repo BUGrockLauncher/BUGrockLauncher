@@ -77,6 +77,8 @@ node_modules/
 
 # Runtime Cache, Logs & User Data
 *.WebView2/
+cache/
+packages/
 *.pdb
 *.log
 [Ll]ogs/
