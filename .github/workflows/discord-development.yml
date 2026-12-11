@@ -1,0 +1,105 @@
+name: Discord Development Activity
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+    types: [opened, closed, reopened]
+  issues:
+    types: [opened, closed, reopened]
+
+jobs:
+  notify-dev-discord:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send development update to Discord
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_DEV_WEBHOOK }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_JSON: ${{ toJson(github.event) }}
+          REPO_NAME: ${{ github.repository }}
+          DEV_ROLE_ID: "1580922584466202724"
+        run: |
+          python3 - << 'EOF'
+          import json, os, urllib.request
+
+          webhook_url = os.environ["DISCORD_WEBHOOK"]
+          event_name = os.environ["EVENT_NAME"]
+          ev = json.loads(os.environ["EVENT_JSON"])
+          repo = os.environ["REPO_NAME"]
+          role_id = os.environ["DEV_ROLE_ID"]
+
+          embed = None
+          if event_name == "push":
+              commits = ev.get("commits") or []
+              if not commits:
+                  print("No commits in push event, skipping.")
+                  raise SystemExit(0)
+              ref = (ev.get("ref") or "").replace("refs/heads/", "")
+              lines = []
+              for c in commits[:10]:
+                  sha = c["id"][:7]
+                  msg = (c.get("message") or "").splitlines()[0]
+                  if len(msg) > 95:
+                      msg = msg[:92] + "..."
+                  author = (c.get("author") or {}).get("name") or "Developer"
+                  lines.append(f"[`{sha}`]({c['url']}) {msg} — *{author}*")
+              if len(commits) > 10:
+                  lines.append(f"... and {len(commits) - 10} more commit(s)")
+              noun = "commit" if len(commits) == 1 else "commits"
+              embed = {
+                  "title": f"[{repo}:{ref}] {len(commits)} new {noun}",
+                  "url": ev.get("compare") or commits[-1]["url"],
+                  "description": "\n".join(lines),
+                  "color": 3718648,
+                  "footer": {"text": repo},
+              }
+          elif event_name == "pull_request":
+              action = ev.get("action")
+              pr = ev.get("pull_request") or {}
+              state_label = "merged" if (action == "closed" and pr.get("merged")) else action
+              body = (pr.get("body") or "").strip()
+              if len(body) > 500:
+                  body = body[:500] + "..."
+              embed = {
+                  "title": f"[{repo}] Pull request {state_label}: #{pr.get('number')} {pr.get('title')}",
+                  "url": pr.get("html_url"),
+                  "description": body or f"Opened by **{(pr.get('user') or {}).get('login', 'user')}**",
+                  "color": 10181046 if state_label == "merged" else 3718648,
+                  "footer": {"text": repo},
+              }
+          elif event_name == "issues":
+              action = ev.get("action")
+              issue = ev.get("issue") or {}
+              body = (issue.get("body") or "").strip()
+              if len(body) > 500:
+                  body = body[:500] + "..."
+              embed = {
+                  "title": f"[{repo}] Issue {action}: #{issue.get('number')} {issue.get('title')}",
+                  "url": issue.get("html_url"),
+                  "description": body or f"By **{(issue.get('user') or {}).get('login', 'user')}**",
+                  "color": 15844367 if action == "opened" else 5763719,
+                  "footer": {"text": repo},
+              }
+
+          if not embed:
+              raise SystemExit(0)
+
+          payload = {
+              "username": "BUGrock GitHub Activity",
+              "content": f"<@&{role_id}>",
+              "allowed_mentions": {"roles": [role_id]},
+              "embeds": [embed],
+          }
+
+          data = json.dumps(payload).encode("utf-8")
+          post_req = urllib.request.Request(
+              webhook_url,
+              data=data,
+              headers={"Content-Type": "application/json", "User-Agent": "BUGrock-Dev-Action"},
+              method="POST",
+          )
+          with urllib.request.urlopen(post_req) as res:
+              print("Discord dev webhook status:", res.status)
+          EOF
