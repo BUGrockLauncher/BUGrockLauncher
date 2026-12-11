@@ -54,7 +54,6 @@ jobs:
 
           payload = {
               "username": "BUGrock Releases",
-              "avatar_url": "https://bugrocklauncher.github.io/assets/bugrock_logo.png",
               "embeds": [
                   {
                       "title": f"🚀 BUGrock Launcher {tag} Released",
