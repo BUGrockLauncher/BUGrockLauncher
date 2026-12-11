@@ -16,6 +16,7 @@ jobs:
           RELEASE_URL: ${{ github.event.release.html_url }}
           RELEASE_BODY: ${{ github.event.release.body }}
           PUBLISHED_AT: ${{ github.event.release.published_at }}
+          RELEASES_ROLE_ID: "1572318369938673806"
         run: |
           python3 - << 'EOF'
           import json, os, urllib.request
@@ -25,6 +26,7 @@ jobs:
           url = os.environ["RELEASE_URL"]
           body = os.environ["RELEASE_BODY"] or "New release published."
           published_at = os.environ["PUBLISHED_AT"]
+          role_id = os.environ["RELEASES_ROLE_ID"]
 
           if len(body) > 3800:
               body = body[:3800] + "\n\n... [Read full changelog on GitHub](" + url + ")"
@@ -54,6 +56,8 @@ jobs:
 
           payload = {
               "username": "BUGrock Releases",
+              "content": f"<@&{role_id}>",
+              "allowed_mentions": {"roles": [role_id]},
               "embeds": [
                   {
                       "title": f"🚀 BUGrock Launcher {tag} Released",
@@ -79,5 +83,5 @@ jobs:
               method="POST",
           )
           with urllib.request.urlopen(post_req) as res:
-              print("Discord webhook status:", res.status)
+              print("Discord release webhook status:", res.status)
           EOF
