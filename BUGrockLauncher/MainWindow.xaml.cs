@@ -10,6 +10,9 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -138,10 +141,11 @@ namespace BUGrockLauncher {
                 _userVersionDownloader.EnableUserAuthorization();
             });
 
-            // Ensure Win32 window handle is created so WebView2 can initialize in the background
+            // Ensure Win32 window handle is created so WebView2 and elevated Drag & Drop can initialize
             try {
                 var helper = new WindowInteropHelper(this);
-                helper.EnsureHandle();
+                IntPtr hwnd = helper.EnsureHandle();
+                EnableElevatedFileDrop(hwnd);
             } catch { }
 
             _ = InitializeWebViewsAsync();
@@ -149,7 +153,8 @@ namespace BUGrockLauncher {
             AddonsManagerViewGrid?.Initialize(
                 GetCurrentlyActiveVersion,
                 _versions,
-                () => { if (TabNavPlay != null) TabNavPlay.IsChecked = true; });
+                () => { if (TabNavPlay != null) TabNavPlay.IsChecked = true; },
+                SetBottomStatusProgress);
 
             SettingsViewGrid?.Initialize(new SettingsHostCallbacks {
                 UserPrefs = UserPrefs,
@@ -165,7 +170,8 @@ namespace BUGrockLauncher {
                 OnLowPerformanceModeEntered = () => {
                     ResetHeadToCenter(animated: false);
                     SetServerCardHover(false);
-                }
+                },
+                SetBottomStatusProgress = SetBottomStatusProgress
             });
 
             Loaded += (s, e) => {
@@ -280,7 +286,8 @@ namespace BUGrockLauncher {
                         DataDirectory = inst.DataDirectory,
                         RenameCommand = RenameCommand,
                         DuplicateCommand = DuplicateCommand,
-                        UpgradeCommand = UpgradeCommand
+                        UpgradeCommand = UpgradeCommand,
+                        ExportCommand = ExportCommand
                     };
                     ver.CheckCanUpgrade(_versions);
                     _versions.Add(ver);
@@ -572,6 +579,114 @@ namespace BUGrockLauncher {
 
         private void Window_MouseMove(object sender, MouseEventArgs e) {
             SidebarSkinControl?.HandleWindowMouseMove(e, InAppBrowserOverlay, ServersWebView, VersionSelectorPopup);
+        }
+
+        private static readonly HashSet<string> SupportedAddonDropExtensions = new(StringComparer.OrdinalIgnoreCase) {
+            ".mcpack", ".mcaddon", ".mcworld", ".mctemplate", ".zip"
+        };
+
+        private const int WM_DROPFILES = 0x0233;
+        private const int WM_COPYDATA = 0x004A;
+        private const int WM_COPYGLOBALDATA = 0x0049;
+        private const uint MSGFLT_ALLOW = 1;
+
+        [DllImport("ole32.dll")]
+        private static extern int RevokeDragDrop(IntPtr hwnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint msg, uint action, IntPtr pChangeFilterStruct);
+
+        [DllImport("shell32.dll")]
+        private static extern void DragAcceptFiles(IntPtr hWnd, bool fAccept);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint DragQueryFile(IntPtr hDrop, uint iFile, StringBuilder? lpszFile, uint cch);
+
+        [DllImport("shell32.dll")]
+        private static extern void DragFinish(IntPtr hDrop);
+
+        private void EnableElevatedFileDrop(IntPtr hwnd) {
+            if (hwnd == IntPtr.Zero) return;
+            // Revoke any OLE IDropTarget (blocked by UIPI when elevated) so WM_DROPFILES works from unelevated Explorer
+            try { RevokeDragDrop(hwnd); } catch { }
+            ChangeWindowMessageFilterEx(hwnd, WM_DROPFILES, MSGFLT_ALLOW, IntPtr.Zero);
+            ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, IntPtr.Zero);
+            ChangeWindowMessageFilterEx(hwnd, WM_COPYGLOBALDATA, MSGFLT_ALLOW, IntPtr.Zero);
+            DragAcceptFiles(hwnd, true);
+            HwndSource.FromHwnd(hwnd)?.AddHook(WndProcDropHook);
+        }
+
+        private IntPtr WndProcDropHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) {
+            if (msg == WM_DROPFILES) {
+                IntPtr hDrop = wParam;
+                try {
+                    uint count = DragQueryFile(hDrop, 0xFFFFFFFF, null, 0);
+                    var droppedFiles = new List<string>();
+                    for (uint i = 0; i < count; i++) {
+                        uint len = DragQueryFile(hDrop, i, null, 0);
+                        if (len == 0) continue;
+                        var sb = new StringBuilder((int)len + 1);
+                        if (DragQueryFile(hDrop, i, sb, (uint)sb.Capacity) > 0) {
+                            droppedFiles.Add(sb.ToString());
+                        }
+                    }
+                    if (droppedFiles.Count > 0) {
+                        Dispatcher.BeginInvoke(() => HandleDroppedFiles(droppedFiles.ToArray()));
+                    }
+                } finally {
+                    DragFinish(hDrop);
+                }
+                handled = true;
+            }
+            return IntPtr.Zero;
+        }
+
+        public void SetBottomStatusProgress(string? label, double value = 0, double maximum = 100, bool isIndeterminate = false) {
+            if (!Dispatcher.CheckAccess()) {
+                Dispatcher.BeginInvoke(() => SetBottomStatusProgress(label, value, maximum, isIndeterminate));
+                return;
+            }
+            if (LoadingProgressGrid == null || LoadingProgressLabel == null || LoadingProgressBar == null) return;
+
+            if (string.IsNullOrEmpty(label)) {
+                LoadingProgressGrid.Visibility = Visibility.Collapsed;
+                LoadingProgressLabel.Content = "";
+                LoadingProgressBar.IsIndeterminate = false;
+                LoadingProgressBar.Value = 0;
+            } else {
+                LoadingProgressGrid.Visibility = Visibility.Visible;
+                LoadingProgressLabel.Content = label;
+                LoadingProgressBar.IsIndeterminate = isIndeterminate;
+                if (!isIndeterminate) {
+                    LoadingProgressBar.Maximum = maximum > 0 ? maximum : 100;
+                    LoadingProgressBar.Value = Math.Clamp(value, 0, LoadingProgressBar.Maximum);
+                }
+            }
+        }
+
+        private void HandleDroppedFiles(string[] files) {
+            if (files == null || files.Length == 0) return;
+
+            var profileFile = files.FirstOrDefault(f => File.Exists(f) && string.Equals(Path.GetExtension(f), ".bugrockprofile", StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(profileFile)) {
+                _ = ImportInstanceProfileFromPathAsync(profileFile);
+                return;
+            }
+
+            var addonFiles = files.Where(f => File.Exists(f) && SupportedAddonDropExtensions.Contains(Path.GetExtension(f))).ToArray();
+            if (addonFiles.Length > 0) {
+                if (TabNavAddons != null) {
+                    TabNavAddons.IsChecked = true;
+                }
+                AddonsManagerViewGrid?.ImportAndDirectInstallFiles(addonFiles);
+                return;
+            }
+
+            ThemedMessageBox.Show(
+                "Unsupported file format.\n\nPlease drop .mcpack, .mcaddon, .mcworld, .mctemplate, .zip, or .bugrockprofile files.",
+                "Unsupported Drop",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
         }
 
         private void ShowInstalledVersionsOnlyCheckbox_Changed(object sender, RoutedEventArgs e) {

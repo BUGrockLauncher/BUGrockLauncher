@@ -64,7 +64,13 @@ namespace BUGrockLauncher.Services
                         // Check if resources (textures or shaders)
                         if (json.Contains("\"type\": \"resources\"") || json.Contains("\"type\":\"resources\""))
                         {
-                            if (lowerName.Contains("shader") || lowerUrl.Contains("shader") || json.IndexOf("shader", StringComparison.OrdinalIgnoreCase) >= 0)
+                            bool hasShaderContent = lowerName.Contains("shader") || lowerUrl.Contains("shader") ||
+                                json.IndexOf("shader", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                archive.Entries.Any(e =>
+                                    e.FullName.IndexOf("shaders/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                    e.FullName.IndexOf("renderer/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                    e.FullName.EndsWith(".material.bin", StringComparison.OrdinalIgnoreCase));
+                            if (hasShaderContent)
                             {
                                 return ShadersFolder;
                             }

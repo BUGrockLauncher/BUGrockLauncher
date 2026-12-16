@@ -21,15 +21,17 @@ namespace BUGrockLauncher.Views.Controls {
         private Func<Version?>? _getActiveVersion;
         private VersionList? _versions;
         private Action? _backToPlay;
+        private Action<string?, double, double, bool>? _reportBottomProgress;
 
         public AddonsManagerView() {
             InitializeComponent();
         }
 
-        public void Initialize(Func<Version?> getActiveVersion, VersionList versions, Action backToPlay) {
+        public void Initialize(Func<Version?> getActiveVersion, VersionList versions, Action backToPlay, Action<string?, double, double, bool>? reportBottomProgress = null) {
             _getActiveVersion = getActiveVersion;
             _versions = versions;
             _backToPlay = backToPlay;
+            _reportBottomProgress = reportBottomProgress;
         }
 
         public void LoadData() {
@@ -60,19 +62,123 @@ namespace BUGrockLauncher.Views.Controls {
         private void AddonsImportFileBtn_Click(object sender, RoutedEventArgs e) {
             var ofd = new Microsoft.Win32.OpenFileDialog {
                 Filter = "Minecraft Packages (*.mcpack;*.mcaddon;*.mcworld;*.zip)|*.mcpack;*.mcaddon;*.mcworld;*.zip|All Files (*.*)|*.*",
-                Title = "Import Minecraft Addon / Pack"
+                Title = "Import & Install Minecraft Addon / Pack / World",
+                Multiselect = true
             };
-            if (ofd.ShowDialog() == true) {
-                try {
+            if (ofd.ShowDialog() == true && ofd.FileNames.Length > 0) {
+                ImportAndDirectInstallFiles(ofd.FileNames);
+            }
+        }
+
+        public async void ImportAndDirectInstallFiles(string[] filePaths) {
+            if (filePaths == null || filePaths.Length == 0) return;
+
+            try {
+                _reportBottomProgress?.Invoke($"Inspecting {filePaths.Length} file(s)...", 0, filePaths.Length, true);
+
+                var (importedItems, importedSummary, allTargets) = await Task.Run(() => {
                     DDFWManager.EnsureDirectories();
-                    string targetFolder = DDFWManager.DetermineTargetFolder(string.Empty, ofd.FileName, ofd.FileName);
-                    string destFile = System.IO.Path.Combine(targetFolder, System.IO.Path.GetFileName(ofd.FileName));
-                    File.Copy(ofd.FileName, destFile, overwrite: true);
-                    ThemedMessageBox.Show($"Imported '{System.IO.Path.GetFileName(ofd.FileName)}' successfully!", "Import Complete", MessageBoxButton.OK, MessageBoxImage.Information);
-                    LoadAddonsManagerData();
-                } catch (Exception ex) {
-                    ThemedMessageBox.Show($"Failed to import file: {ex.Message}", "Import Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    var items = new List<DownloadedAddonItem>();
+                    var summary = new List<string>();
+
+                    for (int idx = 0; idx < filePaths.Length; idx++) {
+                        string srcPath = filePaths[idx];
+                        if (string.IsNullOrWhiteSpace(srcPath) || !File.Exists(srcPath)) continue;
+
+                        string fileName = System.IO.Path.GetFileName(srcPath);
+                        _reportBottomProgress?.Invoke($"Checking {fileName} ({idx + 1}/{filePaths.Length})...", idx, filePaths.Length, false);
+
+                        string targetFolder = DDFWManager.DetermineTargetFolder(string.Empty, fileName, srcPath);
+                        string destFile = System.IO.Path.Combine(targetFolder, fileName);
+                        if (!string.Equals(System.IO.Path.GetFullPath(srcPath), System.IO.Path.GetFullPath(destFile), StringComparison.OrdinalIgnoreCase)) {
+                            File.Copy(srcPath, destFile, overwrite: true);
+                        }
+
+                        var parsed = AddonManagerService.ParseAddonFile(destFile);
+                        if (parsed != null) {
+                            items.Add(parsed);
+                            string catDisplay = DDFWManager.GetCategoryDisplayName(targetFolder);
+                            summary.Add($"• {parsed.DisplayName} → DDFW\\{System.IO.Path.GetFileName(targetFolder)} ({catDisplay})");
+                        }
+                        _reportBottomProgress?.Invoke($"Sorted {fileName} ({idx + 1}/{filePaths.Length})", idx + 1, filePaths.Length, false);
+                    }
+
+                    var activeVer = _getActiveVersion?.Invoke();
+                    var scannedTargets = AddonManagerService.ScanTargetVersions(activeVer, _versions);
+                    return (items, summary, scannedTargets);
+                });
+
+                _reportBottomProgress?.Invoke(null, 0, 100, false);
+                LoadAddonsManagerData();
+
+                if (importedItems.Count == 0) {
+                    ThemedMessageBox.Show("No valid Minecraft add-on, texture pack, shader, or world files were found.", "Import Notice", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
                 }
+
+                var selectedTargets = GetEffectiveSelectedVersions();
+                if (selectedTargets.Count == 0) {
+                    var preferred = allTargets.FirstOrDefault(t => !t.IsDataFolderOnly);
+                    if (preferred != null) {
+                        selectedTargets.Add(preferred);
+                    }
+                }
+
+                string sortedDetails = string.Join("\n", importedSummary);
+                if (selectedTargets.Count > 0) {
+                    string namesPreview = importedItems.Count == 1
+                        ? $"'{importedItems[0].DisplayName}'"
+                        : $"{importedItems.Count} packs/worlds";
+                    string targetsPreview = string.Join(", ", selectedTargets.Select(t => t.Name));
+
+                    var confirm = ThemedMessageBox.Show(
+                        $"Sorted & saved into DDFW:\n{sortedDetails}\n\nWould you like to install directly into:\n{targetsPreview}?",
+                        "Direct Install Ready",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question);
+
+                    if (confirm == MessageBoxResult.Yes) {
+                        int totalSteps = importedItems.Count * selectedTargets.Count;
+                        _reportBottomProgress?.Invoke($"Preparing install for {namesPreview}...", 0, 100, true);
+
+                        var (okCount, errors) = await Task.Run(() => {
+                            int ok = 0;
+                            var errs = new List<string>();
+                            int stepIndex = 0;
+
+                            foreach (var item in importedItems) {
+                                foreach (var target in selectedTargets) {
+                                    stepIndex++;
+                                    _reportBottomProgress?.Invoke($"Installing {item.DisplayName} ({stepIndex}/{totalSteps})...", 0, 100, true);
+
+                                    var (success, msg) = AddonManagerService.InstallAddon(item, target, (cur, max, _) => {
+                                        if (max > 0) {
+                                            _reportBottomProgress?.Invoke($"Installing {item.DisplayName} ({cur}/{max})...", cur, max, false);
+                                        }
+                                    });
+
+                                    if (success) ok++;
+                                    else errs.Add($"{item.DisplayName} -> {target.Name}: {msg}");
+                                }
+                            }
+                            return (ok, errs);
+                        });
+
+                        _reportBottomProgress?.Invoke(null, 0, 100, false);
+
+                        if (errors.Count == 0) {
+                            ThemedMessageBox.Show($"Installed {namesPreview} directly into {targetsPreview}!", "Direct Install Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+                        } else {
+                            ThemedMessageBox.Show($"Completed with {okCount} succeeded and {errors.Count} failed:\n" + string.Join("\n", errors), "Direct Install Notice", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        }
+                        LoadAddonsManagerData();
+                    }
+                } else {
+                    ThemedMessageBox.Show($"Imported {importedItems.Count} file(s) into DDFW repository! Install a Minecraft version to deploy them.", "Import Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+            } catch (Exception ex) {
+                _reportBottomProgress?.Invoke(null, 0, 100, false);
+                ThemedMessageBox.Show($"Failed to import file(s): {ex.Message}", "Import Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 

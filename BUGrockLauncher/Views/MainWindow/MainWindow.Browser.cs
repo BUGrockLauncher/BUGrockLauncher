@@ -698,6 +698,19 @@ namespace BUGrockLauncher {
                             return;
                         }
 
+                        // Block incompatible Java/executable files before navigation
+                        if (navUri.EndsWith(".jar") || navUri.EndsWith(".exe") || navUri.EndsWith(".msi") || navUri.EndsWith(".bat")) {
+                            args.Cancel = true;
+                            Dispatcher.InvokeAsync(() => {
+                                ThemedMessageBox.Show(
+                                    "Incompatible file blocked:\n\nThis download is a Java Edition (.jar) or executable file, which is not compatible with Minecraft Bedrock Edition.",
+                                    "Bedrock Compatibility Guard",
+                                    MessageBoxButton.OK,
+                                    MessageBoxImage.Warning);
+                            });
+                            return;
+                        }
+
                         // Always allow direct file downloads, archives, and Cloudflare challenges
                         if (navUri.Contains("challenges.cloudflare.com") || navUri.Contains("cloudflare.com") || navUri.Contains("turnstile") ||
                             navUri.Contains(".mcaddon") || navUri.Contains(".mcpack") || navUri.Contains(".mcworld") ||
@@ -811,6 +824,20 @@ namespace BUGrockLauncher {
             try {
                 string fileName = Path.GetFileName(e.ResultFilePath);
                 string sourceUri = e.DownloadOperation.Uri ?? "";
+                string ext = Path.GetExtension(fileName).ToLowerInvariant();
+
+                if (ext == ".jar" || ext == ".exe" || ext == ".msi" || ext == ".bat" || ext == ".cmd") {
+                    e.Cancel = true;
+                    e.Handled = true;
+                    Dispatcher.InvokeAsync(() => {
+                        ThemedMessageBox.Show(
+                            $"Blocked incompatible download '{fileName}'.\n\nOnly Minecraft Bedrock formats (.mcpack, .mcaddon, .mcworld, .zip) are allowed.",
+                            "Incompatible File Blocked",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    });
+                    return;
+                }
 
                 string targetDir = DDFWManager.DetermineTargetFolder(sourceUri, fileName);
                 string finalPath = Path.Combine(targetDir, fileName);

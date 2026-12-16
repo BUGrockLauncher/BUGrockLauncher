@@ -35,6 +35,8 @@ namespace BUGrockLauncher {
 
         public ICommand UpgradeCommand => new RelayCommand((v) => InvokeUpgrade((Version)v));
 
+        public ICommand ExportCommand => new RelayCommand((v) => InvokeExport((Version)v));
+
         private bool _externalSwitchWarningConfirmed = false;
 
         private void InvokeLaunch(Version v) {
@@ -63,7 +65,8 @@ namespace BUGrockLauncher {
 
                     // Discord RPC update
                     if (UserPrefs.DiscordRpcEnabled) {
-                        DiscordRpcService.UpdatePresence("Minecraft Bedrock", $"Launching {v.Name}...", inGame: true);
+                        DiscordRpcService.SetActiveVersion(v.Name);
+                        DiscordRpcService.UpdatePresence($"Playing Minecraft Bedrock v{v.Name.TrimStart('v', 'V')}", $"Launching via BUGrock Launcher...", inGame: true);
                     }
                     // Check if switching away from external Minecraft without prior confirmation
                     bool wasAlreadyConfirmed = _externalSwitchWarningConfirmed;
@@ -814,9 +817,11 @@ namespace BUGrockLauncher {
             }
 
             ShowHeroProgress("CLONING", $"Duplicating \"{currentName}\" to \"{newName}\"...");
+            SetBottomStatusProgress($"Cloning \"{currentName}\"...", 0, 100, true);
             try {
                 var newInst = await InstanceManager.Instance.DuplicateInstanceAsync(v.InstanceId, newName, (status, pct) => {
                     UpdateHeroProgress(status, pct, false);
+                    SetBottomStatusProgress($"Cloning \"{currentName}\": {pct}% — {status}", pct, 100, false);
                 });
 
                 if (newInst != null) {
@@ -827,7 +832,8 @@ namespace BUGrockLauncher {
                         DataDirectory = newInst.DataDirectory,
                         RenameCommand = RenameCommand,
                         DuplicateCommand = DuplicateCommand,
-                        UpgradeCommand = UpgradeCommand
+                        UpgradeCommand = UpgradeCommand,
+                        ExportCommand = ExportCommand
                     };
                     clonedVer.CheckCanUpgrade(_versions);
                     _versions.Add(clonedVer);
@@ -841,6 +847,7 @@ namespace BUGrockLauncher {
                 ThemedMessageBox.Show("Error duplicating instance: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             } finally {
                 HideHeroProgress();
+                SetBottomStatusProgress(null, 0, 100, false);
             }
         }
 
@@ -884,18 +891,21 @@ namespace BUGrockLauncher {
             v.StateChangeInfo.CancelCommand = new RelayCommand((o) => cancelSource.Cancel());
 
             ShowHeroProgress("UPGRADING", $"Upgrading {currentName} to {targetVersionName}...");
+            SetBottomStatusProgress($"Upgrading {currentName} to {targetVersionName}...", 0, 100, true);
 
             Task.Run(async () => {
                 try {
                     if (doBackup) {
                         v.StateChangeInfo = new VersionStateChangeInfo(VersionState.MovingData);
                         UpdateHeroProgress("Creating instance backup (.zip)...", 100, isIndeterminate: true);
+                        SetBottomStatusProgress($"Backing up {currentName} before upgrade...", 0, 100, true);
                         string zipPath = await InstanceManager.Instance.CreateBackupZipAsync(v.InstanceId!, v.Name);
                         Trace.WriteLine("Upgrade backup created at: " + zipPath);
                     }
 
                     v.StateChangeInfo = new VersionStateChangeInfo(VersionState.Downloading);
                     UpdateHeroProgress($"Downloading {targetVersionName}...", 0, isIndeterminate: false);
+                    SetBottomStatusProgress($"Downloading {targetVersionName}...", 0, 100, false);
 
                     string safeInstanceName = InstanceManager.SanitizeInstanceName(v.CustomInstanceName ?? v.Name);
                     string ext = targetVer.PackageType == PackageType.UWP ? ".appx" : ".msixvc";
@@ -907,6 +917,7 @@ namespace BUGrockLauncher {
                         if (tot.HasValue && tot.Value > 0) {
                             int pct = (int)((double)cur / tot.Value * 100);
                             UpdateHeroProgress($"Downloading {targetVersionName}... {pct}%", pct, false);
+                            SetBottomStatusProgress($"Downloading {targetVersionName}... {pct}%", pct, 100, false);
                             if (v.StateChangeInfo != null) {
                                 v.StateChangeInfo.MaxProgress = tot.Value;
                                 v.StateChangeInfo.Progress = cur;
@@ -922,6 +933,7 @@ namespace BUGrockLauncher {
 
                     v.StateChangeInfo = new VersionStateChangeInfo(VersionState.Extracting);
                     UpdateHeroProgress("Upgrading game binaries (preserving data)...", 100, isIndeterminate: true);
+                    SetBottomStatusProgress($"Extracting {targetVersionName}...", 0, 100, true);
 
                     InstanceManager.Instance.DetachSystemJunctionsForDirectory(v.GameDirectory);
                     InstanceManager.RemoveInternalJunctions(v.GameDirectory);
@@ -992,6 +1004,7 @@ namespace BUGrockLauncher {
                 } finally {
                     v.StateChangeInfo = null;
                     HideHeroProgress();
+                    SetBottomStatusProgress(null, 0, 100, false);
                 }
             });
         }
@@ -1022,6 +1035,9 @@ namespace BUGrockLauncher {
                     });
                     if (!confirmed) return false;
 
+                    ShowHeroProgress("UNINSTALLING", $"Unregistering {v.DisplayName}...");
+                    SetBottomStatusProgress($"Unregistering {v.DisplayName}...", 0, 100, true);
+
                     InstanceManager.Instance.DetachSystemJunctionsForDirectory(v.GameDirectory);
                     try {
                         foreach (var pkg in new PackageManager().FindPackages(v.GamePackageFamily)) {
@@ -1034,7 +1050,11 @@ namespace BUGrockLauncher {
                         Trace.WriteLine("Instance unregister warning: " + unregEx.Message);
                     }
 
-                    InstanceManager.Instance.DeleteInstance(v.InstanceId!, true);
+                    InstanceManager.Instance.DeleteInstance(v.InstanceId!, true, (msg, cur, tot) => {
+                        int pct = tot > 0 ? (int)Math.Round(cur * 100.0 / tot) : 0;
+                        UpdateHeroProgress(msg, pct, tot <= 0);
+                        SetBottomStatusProgress($"Uninstalling {v.DisplayName} ({pct}%) — {msg}", cur, Math.Max(1, tot), tot <= 0);
+                    });
                     Dispatcher.Invoke(() => {
                         _versions.Remove(v);
                         RefreshLists();
@@ -1049,6 +1069,8 @@ namespace BUGrockLauncher {
                 }
 
                 v.StateChangeInfo = new VersionStateChangeInfo(VersionState.Unregistering);
+                ShowHeroProgress("UNINSTALLING", $"Unregistering {v.DisplayName}...");
+                SetBottomStatusProgress($"Unregistering {v.DisplayName}...", 0, 100, true);
                 Trace.WriteLine("Unregistering version " + v.DisplayName);
                 try {
                     int unregistered = 0;
@@ -1073,8 +1095,11 @@ namespace BUGrockLauncher {
                 InstanceManager.Instance.DetachSystemJunctionsForDirectory(v.GameDirectory);
                 InstanceManager.RemoveInternalJunctions(v.GameDirectory);
                 try {
-                    // Use the \\?\ prefix to support long paths
-                    Directory.Delete(@"\\?\" + Path.GetFullPath(v.GameDirectory), true);
+                    InstanceManager.DeleteDirectoryWithProgress(v.GameDirectory, (msg, cur, tot) => {
+                        int pct = tot > 0 ? (int)Math.Round(cur * 100.0 / tot) : 0;
+                        UpdateHeroProgress(msg, pct, tot <= 0);
+                        SetBottomStatusProgress($"Uninstalling {v.DisplayName} ({pct}%) — {msg}", cur, Math.Max(1, tot), tot <= 0);
+                    });
                 } catch (Exception e) {
                     Trace.WriteLine("Failed deleting game directory:\n" + e.ToString());
                     ThemedMessageBox.Show("Failed deleting game directory:\n" + e.ToString(), "Uninstall error");
@@ -1093,11 +1118,137 @@ namespace BUGrockLauncher {
                 return true;
             } finally { 
                 v.StateChangeInfo = null;
+                HideHeroProgress();
+                SetBottomStatusProgress(null, 0, 100, false);
             }
         }
 
         private void InvokeRemove(Version v) {
             Task.Run(async () => await Remove(v));
+        }
+
+        private async void InvokeExport(Version v) {
+            if (v == null || v.IsExternal || string.IsNullOrWhiteSpace(v.GameDirectory) || !Directory.Exists(v.GameDirectory)) {
+                ThemedMessageBox.Show("Only installed launcher instances can be exported as a profile.", "Export Profile", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            string currentName = v.CustomInstanceName ?? v.Name;
+            if (string.IsNullOrEmpty(v.InstanceId)) {
+                var info = InstanceManager.Instance.CreateInstance(currentName, v.Name, v.PackageType, v.VersionType, v.GameDirectory);
+                v.InstanceId = info.Id;
+                v.CustomInstanceName = info.Name;
+                v.DataDirectory = info.DataDirectory;
+            }
+
+            var inst = InstanceManager.Instance.GetInstanceById(v.InstanceId!);
+            if (inst == null) return;
+
+            var includeGamePrompt = ThemedMessageBox.Show(
+                $"Export profile \"{currentName}\" (v{v.Name}):\n\n" +
+                "• Click YES to export Data & Settings only (worlds, resource/behavior packs, servers, options) — small & fast.\n" +
+                "• Click NO to export the Full Instance including game files (offline archive).\n" +
+                "• Click CANCEL to abort.",
+                "Export Instance Profile",
+                MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Question);
+
+            if (includeGamePrompt == MessageBoxResult.Cancel) return;
+            bool includeGameFiles = (includeGamePrompt == MessageBoxResult.No);
+
+            string safeName = InstanceManager.SanitizeInstanceName(currentName);
+            var sfd = new Microsoft.Win32.SaveFileDialog {
+                Filter = "BUGrock Profile (*.bugrockprofile)|*.bugrockprofile|ZIP Archive (*.zip)|*.zip",
+                FileName = $"{safeName}_v{v.Name}.bugrockprofile",
+                Title = "Save Instance Profile"
+            };
+            if (sfd.ShowDialog() != true) return;
+
+            ShowHeroProgress("EXPORTING", $"Exporting \"{currentName}\"...");
+            SetBottomStatusProgress($"Exporting \"{currentName}\"...", 0, 100, true);
+            try {
+                var meta = new InstanceProfileManifest {
+                    ActiveSkinType = UserPrefs.ActiveSkinType,
+                    CustomSkinName = UserPrefs.CustomSkinName,
+                    FpsUnlockerEnabled = UserPrefs.FpsUnlockerEnabled,
+                    MaxFramerate = UserPrefs.MaxFramerate
+                };
+                string outPath = await InstanceManager.Instance.ExportInstanceProfileAsync(
+                    inst,
+                    sfd.FileName,
+                    includeGameFiles,
+                    meta,
+                    (status, cur, total) => {
+                        double pct = total > 0 ? (cur * 100.0 / total) : 0;
+                        UpdateHeroProgress(status, pct, total <= 0);
+                        SetBottomStatusProgress(status, cur, total, total <= 0);
+                    });
+                long sizeBytes = File.Exists(outPath) ? new FileInfo(outPath).Length : 0;
+                ThemedMessageBox.Show(
+                    $"Profile exported successfully!\n\nFile: {Path.GetFileName(outPath)}\nSize: {VersionComparerHelper.FormatBytes(sizeBytes)}",
+                    "Export Complete",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            } catch (Exception ex) {
+                ThemedMessageBox.Show("Failed to export profile: " + ex.Message, "Export Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            } finally {
+                HideHeroProgress();
+                SetBottomStatusProgress(null, 0, 100, false);
+            }
+        }
+
+        private async void ImportProfileButton_Click(object sender, RoutedEventArgs e) {
+            var ofd = new Microsoft.Win32.OpenFileDialog {
+                Filter = "BUGrock Profile (*.bugrockprofile;*.zip)|*.bugrockprofile;*.zip|All Files (*.*)|*.*",
+                Title = "Import BUGrock Instance Profile"
+            };
+            if (ofd.ShowDialog() == true) {
+                await ImportInstanceProfileFromPathAsync(ofd.FileName);
+            }
+        }
+
+        public async Task ImportInstanceProfileFromPathAsync(string profilePath) {
+            if (string.IsNullOrWhiteSpace(profilePath) || !File.Exists(profilePath)) return;
+
+            ShowHeroProgress("IMPORTING", "Importing instance profile...");
+            SetBottomStatusProgress("Importing instance profile...", 0, 100, true);
+            try {
+                var (inst, manifest) = await InstanceManager.Instance.ImportInstanceProfileAsync(
+                    profilePath,
+                    null,
+                    (status, cur, total) => {
+                        double pct = total > 0 ? (cur * 100.0 / total) : 0;
+                        UpdateHeroProgress(status, pct, total <= 0);
+                        SetBottomStatusProgress(status, cur, total, total <= 0);
+                    });
+
+                if (manifest.FpsUnlockerEnabled) {
+                    UserPrefs.FpsUnlockerEnabled = true;
+                    UserPrefs.MaxFramerate = manifest.MaxFramerate;
+                    RewritePrefs();
+                }
+
+                Dispatcher.Invoke(() => {
+                    SyncInstalledInstances();
+                    RefreshLists();
+                    UpdateQuickPlayStatus();
+                });
+
+                string note = manifest.IncludesGameFiles
+                    ? "All game files, worlds, packs, and settings are ready to play!"
+                    : $"Your worlds, packs, and settings were restored for v{manifest.VersionNumber}.\nClick Upgrade or re-download v{manifest.VersionNumber} if game binaries are not yet installed.";
+
+                ThemedMessageBox.Show(
+                    $"Imported profile \"{inst.Name}\" successfully!\n\n{note}",
+                    "Profile Imported",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            } catch (Exception ex) {
+                ThemedMessageBox.Show("Failed to import profile: " + ex.Message, "Import Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            } finally {
+                HideHeroProgress();
+                SetBottomStatusProgress(null, 0, 100, false);
+            }
         }
 
     }

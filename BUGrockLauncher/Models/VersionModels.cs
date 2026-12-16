@@ -39,6 +39,8 @@ namespace BUGrockLauncher.Models {
 
             ICommand? UpgradeCommand => null;
 
+            ICommand? ExportCommand => null;
+
         }
 
         public enum VersionType : int {
@@ -67,6 +69,7 @@ namespace BUGrockLauncher.Models {
                 this.RenameCommand = commands.RenameCommand;
                 this.DuplicateCommand = commands.DuplicateCommand;
                 this.UpgradeCommand = commands.UpgradeCommand;
+                this.ExportCommand = commands.ExportCommand;
                 this._gameDirectory = (versionType == VersionType.Preview ? "Minecraft-Preview-" : "Minecraft-") + name;
                 this.PackageType = packageType;
                 this.DownloadURLs = downloadUrls ?? new List<string>();
@@ -81,6 +84,7 @@ namespace BUGrockLauncher.Models {
                 this.RenameCommand = commands.RenameCommand;
                 this.DuplicateCommand = commands.DuplicateCommand;
                 this.UpgradeCommand = commands.UpgradeCommand;
+                this.ExportCommand = commands.ExportCommand;
                 this._gameDirectory = directory;
                 this.PackageType = packageType;
                 this.DownloadURLs = new List<string>();
@@ -189,6 +193,7 @@ namespace BUGrockLauncher.Models {
             public ICommand? RenameCommand { get; set; }
             public ICommand? DuplicateCommand { get; set; }
             public ICommand? UpgradeCommand { get; set; }
+            public ICommand? ExportCommand { get; set; }
 
             public string DisplayName {
                 get {

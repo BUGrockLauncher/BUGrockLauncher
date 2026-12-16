@@ -107,6 +107,9 @@
                     <!-- Duplicate / Clone Button -->
                     <Button x:Name="DuplicateButton" Content="&#x1F4CB;" Command="{Binding DuplicateCommand}" CommandParameter="{Binding}" Style="{StaticResource DarkButtonStyle}" VerticalAlignment="Center" Width="38" Height="38" Padding="0" FontSize="14" ToolTip="Duplicate / Clone this instance" Margin="0,0,8,0"/>
 
+                    <!-- Export Instance Profile Button -->
+                    <Button x:Name="ExportButton" Content="&#x1F4E4;" Command="{Binding ExportCommand}" CommandParameter="{Binding}" Style="{StaticResource DarkButtonStyle}" VerticalAlignment="Center" Width="38" Height="38" Padding="0" FontSize="14" ToolTip="Export instance profile (.bugrockprofile)" Margin="0,0,8,0"/>
+
                     <!-- Remove Button -->
                     <Button x:Name="RemoveButton" Style="{StaticResource DangerButtonStyle}" Content="&#x1F5D1;" Command="{Binding RemoveCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" Width="38" Height="38" Padding="0" FontSize="14" ToolTip="Uninstall this version / instance"/>
                 </StackPanel>

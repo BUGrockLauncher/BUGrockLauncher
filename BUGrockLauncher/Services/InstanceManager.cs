@@ -12,6 +12,21 @@ using Newtonsoft.Json;
 
 namespace BUGrockLauncher.Services
 {
+    public class InstanceProfileManifest
+    {
+        public int SchemaVersion { get; set; } = 1;
+        public string InstanceName { get; set; } = "";
+        public string VersionNumber { get; set; } = "";
+        public PackageType PackageType { get; set; } = PackageType.GDK;
+        public VersionType VersionType { get; set; } = VersionType.Release;
+        public DateTime ExportedAtUtc { get; set; } = DateTime.UtcNow;
+        public bool IncludesGameFiles { get; set; } = false;
+        public string ActiveSkinType { get; set; } = "BUGrock";
+        public string CustomSkinName { get; set; } = "";
+        public bool FpsUnlockerEnabled { get; set; } = false;
+        public int MaxFramerate { get; set; } = 0;
+    }
+
     public class InstanceInfo
     {
         public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -260,29 +275,105 @@ namespace BUGrockLauncher.Services
             }
         }
 
-        public bool DeleteInstance(string instanceId, bool deleteFiles = true)
+        public static void DeleteDirectoryWithProgress(string directoryPath, Action<string, int, int>? progress = null)
         {
-            lock (_lock)
-            {
-                var instance = _instances.FirstOrDefault(i => i.Id == instanceId);
-                if (instance == null) return false;
+            if (string.IsNullOrWhiteSpace(directoryPath)) return;
 
-                if (deleteFiles && Directory.Exists(instance.GameDirectory))
+            string fullPath = Path.GetFullPath(directoryPath);
+            string longPath = fullPath.StartsWith(@"\\?\", StringComparison.Ordinal) ? fullPath : @"\\?\" + fullPath;
+            if (!Directory.Exists(longPath)) return;
+
+            string[] files;
+            try
+            {
+                files = Directory.GetFiles(longPath, "*", SearchOption.AllDirectories);
+            }
+            catch
+            {
+                Directory.Delete(longPath, true);
+                return;
+            }
+
+            int total = files.Length;
+            if (total == 0)
+            {
+                Directory.Delete(longPath, true);
+                return;
+            }
+
+            int deleted = 0;
+            int step = Math.Max(1, total / 100);
+            progress?.Invoke("Deleting game files...", 0, total);
+
+            foreach (var file in files)
+            {
+                try
                 {
-                    try
+                    var attrs = File.GetAttributes(file);
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
                     {
-                        DetachSystemJunctionsForDirectory(instance.GameDirectory);
-                        RemoveInternalJunctions(instance.GameDirectory);
-                        Directory.Delete(instance.GameDirectory, true);
+                        File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
                     }
-                    catch (Exception ex)
-                    {
-                        Trace.WriteLine("Failed to delete instance folder: " + ex.Message);
-                    }
+                    File.Delete(file);
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"Warning deleting file '{file}': {ex.Message}");
                 }
 
-                _instances.Remove(instance);
-                SaveInstances();
+                deleted++;
+                if (deleted == total || deleted % step == 0)
+                {
+                    progress?.Invoke($"Deleting files ({deleted}/{total})...", deleted, total);
+                }
+            }
+
+            try
+            {
+                Directory.Delete(longPath, true);
+            }
+            catch
+            {
+                // Fallback: remove remaining subdirectories bottom-up
+                foreach (var dir in Directory.GetDirectories(longPath, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length))
+                {
+                    try { Directory.Delete(dir, true); } catch { }
+                }
+                try { Directory.Delete(longPath, true); } catch { }
+            }
+        }
+
+        public bool DeleteInstance(string instanceId, bool deleteFiles = true, Action<string, int, int>? progress = null)
+        {
+            InstanceInfo? instance;
+            lock (_lock)
+            {
+                instance = _instances.FirstOrDefault(i => i.Id == instanceId);
+                if (instance == null) return false;
+            }
+
+            if (deleteFiles && Directory.Exists(instance.GameDirectory))
+            {
+                try
+                {
+                    DetachSystemJunctionsForDirectory(instance.GameDirectory);
+                    RemoveInternalJunctions(instance.GameDirectory);
+                    DeleteDirectoryWithProgress(instance.GameDirectory, progress);
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine("Failed to delete instance folder: " + ex.Message);
+                }
+            }
+
+            lock (_lock)
+            {
+                var current = _instances.FirstOrDefault(i => i.Id == instanceId);
+                if (current != null)
+                {
+                    _instances.Remove(current);
+                    SaveInstances();
+                }
                 return true;
             }
         }
@@ -328,6 +419,220 @@ namespace BUGrockLauncher.Services
 
             progressCallback?.Invoke("Backup complete!", 100);
             return zipFilePath;
+        }
+
+        public async Task<string> ExportInstanceProfileAsync(
+            InstanceInfo instance,
+            string outputProfilePath,
+            bool includeGameFiles,
+            InstanceProfileManifest profileMeta,
+            Action<string, int, int>? progress = null)
+        {
+            if (instance == null || !Directory.Exists(instance.GameDirectory))
+            {
+                throw new DirectoryNotFoundException("Instance directory does not exist.");
+            }
+
+            string tempPath = outputProfilePath + ".tmp";
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+
+            await Task.Run(() =>
+            {
+                RemoveInternalJunctions(instance.GameDirectory);
+                try
+                {
+                    string dataMojang = !string.IsNullOrWhiteSpace(instance.DataDirectory) && Directory.Exists(instance.DataDirectory)
+                        ? instance.DataDirectory
+                        : Path.Combine(instance.GameDirectory, "data", "com.mojang");
+
+                    string dataFolderPrefix = Path.GetFullPath(Path.Combine(instance.GameDirectory, "data"))
+                        .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+                    progress?.Invoke("Scanning files to export...", 0, 100);
+                    var dataFiles = Directory.Exists(dataMojang)
+                        ? Directory.GetFiles(dataMojang, "*.*", SearchOption.AllDirectories)
+                        : Array.Empty<string>();
+                    var gameFiles = includeGameFiles
+                        ? Directory.GetFiles(instance.GameDirectory, "*.*", SearchOption.AllDirectories)
+                            .Where(f => !Path.GetFullPath(f).StartsWith(dataFolderPrefix, StringComparison.OrdinalIgnoreCase))
+                            .ToArray()
+                        : Array.Empty<string>();
+
+                    int totalFiles = Math.Max(1, dataFiles.Length + gameFiles.Length);
+                    int processedFiles = 0;
+
+                    using var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 131072);
+                    using var archive = new ZipArchive(fs, ZipArchiveMode.Create, false);
+
+                    profileMeta.SchemaVersion = 1;
+                    profileMeta.InstanceName = instance.Name;
+                    profileMeta.VersionNumber = instance.VersionNumber;
+                    profileMeta.PackageType = instance.PackageType;
+                    profileMeta.VersionType = instance.VersionType;
+                    profileMeta.ExportedAtUtc = DateTime.UtcNow;
+                    profileMeta.IncludesGameFiles = includeGameFiles;
+
+                    var metaEntry = archive.CreateEntry("profile.json", CompressionLevel.Fastest);
+                    using (var sw = new StreamWriter(metaEntry.Open(), new System.Text.UTF8Encoding(false)))
+                    {
+                        sw.Write(JsonConvert.SerializeObject(profileMeta, Formatting.Indented));
+                    }
+
+                    if (dataFiles.Length > 0)
+                    {
+                        AddFilesToArchiveSafe(archive, dataMojang, "data/com.mojang", dataFiles, totalFiles, ref processedFiles, "Exporting worlds & packs", progress);
+                    }
+
+                    if (includeGameFiles && gameFiles.Length > 0)
+                    {
+                        AddFilesToArchiveSafe(archive, instance.GameDirectory, "game", gameFiles, totalFiles, ref processedFiles, "Exporting game files", progress);
+                    }
+
+                    progress?.Invoke("Finalizing profile archive...", totalFiles, totalFiles);
+                }
+                finally
+                {
+                    EnsureInternalGdkJunctions(instance.GameDirectory, instance.DataDirectory);
+                }
+            });
+
+            File.Move(tempPath, outputProfilePath, overwrite: true);
+            return outputProfilePath;
+        }
+
+        public async Task<(InstanceInfo Instance, InstanceProfileManifest Manifest)> ImportInstanceProfileAsync(
+            string profilePath,
+            string? overrideName = null,
+            Action<string, int, int>? progress = null)
+        {
+            if (!File.Exists(profilePath))
+            {
+                throw new FileNotFoundException("Profile archive not found.", profilePath);
+            }
+
+            return await Task.Run(() =>
+            {
+                using var archive = ZipFile.OpenRead(profilePath);
+                var metaEntry = archive.GetEntry("profile.json")
+                    ?? throw new InvalidDataException("Invalid .bugrockprofile archive: missing profile.json.");
+
+                InstanceProfileManifest manifest;
+                using (var sr = new StreamReader(metaEntry.Open(), System.Text.Encoding.UTF8))
+                {
+                    manifest = JsonConvert.DeserializeObject<InstanceProfileManifest>(sr.ReadToEnd())
+                        ?? throw new InvalidDataException("Could not parse profile.json.");
+                }
+
+                string desiredName = !string.IsNullOrWhiteSpace(overrideName) ? overrideName.Trim() : manifest.InstanceName;
+                if (string.IsNullOrWhiteSpace(desiredName))
+                {
+                    desiredName = Path.GetFileNameWithoutExtension(profilePath);
+                }
+
+                string safeName = SanitizeInstanceName(desiredName);
+                string targetGameDir = Path.Combine(InstancesDirectory, safeName);
+                int suffix = 1;
+                while (Directory.Exists(targetGameDir))
+                {
+                    targetGameDir = Path.Combine(InstancesDirectory, $"{safeName}_{suffix++}");
+                }
+
+                string fullTargetDir = Path.GetFullPath(targetGameDir);
+                string fullTargetDirWithSep = fullTargetDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string dataMojang = Path.Combine(fullTargetDir, "data", "com.mojang");
+                Directory.CreateDirectory(dataMojang);
+
+                var fileEntries = archive.Entries.Where(e => !string.IsNullOrEmpty(e.Name) &&
+                    (e.FullName.StartsWith("data/", StringComparison.OrdinalIgnoreCase) ||
+                     e.FullName.StartsWith("game/", StringComparison.OrdinalIgnoreCase))).ToList();
+                int totalEntries = Math.Max(1, fileEntries.Count);
+                int currentEntry = 0;
+
+                progress?.Invoke($"Importing profile (0/{totalEntries})...", 0, totalEntries);
+
+                foreach (var entry in fileEntries)
+                {
+                    string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                    string? destPath = null;
+
+                    if (rel.StartsWith("data" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    {
+                        destPath = Path.GetFullPath(Path.Combine(fullTargetDir, rel));
+                    }
+                    else if (rel.StartsWith("game" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string innerRel = rel.Substring(5);
+                        destPath = Path.GetFullPath(Path.Combine(fullTargetDir, innerRel));
+                    }
+
+                    currentEntry++;
+                    if (destPath != null && destPath.StartsWith(fullTargetDirWithSep, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string? parent = Path.GetDirectoryName(destPath);
+                        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                        entry.ExtractToFile(destPath, overwrite: true);
+                    }
+
+                    if (currentEntry % 10 == 0 || currentEntry == totalEntries)
+                    {
+                        int pct = (int)(currentEntry * 100.0 / totalEntries);
+                        progress?.Invoke($"Importing {desiredName}... {pct}% ({currentEntry}/{totalEntries})", currentEntry, totalEntries);
+                    }
+                }
+
+                var created = CreateInstance(
+                    desiredName,
+                    manifest.VersionNumber,
+                    manifest.PackageType,
+                    manifest.VersionType,
+                    fullTargetDir);
+
+                EnsureInternalGdkJunctions(fullTargetDir, created.DataDirectory);
+                return (created, manifest);
+            });
+        }
+
+        private static void AddFilesToArchiveSafe(
+            ZipArchive archive,
+            string sourceDir,
+            string zipPrefix,
+            string[] files,
+            int totalFiles,
+            ref int processedFiles,
+            string stageLabel,
+            Action<string, int, int>? progress)
+        {
+            string fullSrc = Path.GetFullPath(sourceDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            byte[] buf = new byte[131072];
+
+            foreach (string file in files)
+            {
+                string fullFile = Path.GetFullPath(file);
+                string rel = fullFile.Substring(fullSrc.Length).Replace('\\', '/');
+                string entryName = $"{zipPrefix}/{rel}";
+                string ext = Path.GetExtension(file);
+                bool noCompress = ext.Equals(".ldb", StringComparison.OrdinalIgnoreCase) ||
+                                  ext.Equals(".log", StringComparison.OrdinalIgnoreCase);
+
+                var entry = archive.CreateEntry(entryName, noCompress ? CompressionLevel.NoCompression : CompressionLevel.Fastest);
+                entry.LastWriteTime = File.GetLastWriteTime(file);
+                using (var inFs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 131072))
+                using (var outStream = entry.Open())
+                {
+                    int read;
+                    while ((read = inFs.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        outStream.Write(buf, 0, read);
+                    }
+                }
+
+                processedFiles++;
+                if (processedFiles % 10 == 0 || processedFiles == totalFiles)
+                {
+                    int pct = (int)(processedFiles * 100.0 / totalFiles);
+                    progress?.Invoke($"{stageLabel}... {pct}% ({processedFiles}/{totalFiles})", processedFiles, totalFiles);
+                }
+            }
         }
 
         public void DetachSystemJunctionsForPackageFamily(string packageFamily)

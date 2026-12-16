@@ -28,6 +28,7 @@ namespace BUGrockLauncher.Views.Controls
         public required Func<Task> CleanupForStoreInstallAsync { get; init; }
         public required Func<string, Task> ApplyWebPerformanceModeAsync { get; init; }
         public required Action OnLowPerformanceModeEntered { get; init; }
+        public Action<string?, double, double, bool>? SetBottomStatusProgress { get; init; }
     }
 
     public partial class SettingsView : UserControl
@@ -484,12 +485,15 @@ namespace BUGrockLauncher.Views.Controls
                     btn.Content = "⏳ Scanning worlds...";
                 }
 
+                _host?.SetBottomStatusProgress?.Invoke("Backing up worlds: Scanning...", 0, 100, true);
+
                 var progress = new Progress<string>(status =>
                 {
                     if (btn != null)
                     {
                         btn.Content = $"⏳ {status}";
                     }
+                    _host?.SetBottomStatusProgress?.Invoke($"Backing up worlds: {status}", 0, 100, true);
                 });
 
                 var res = await Task.Run(() => WorldBackupHelper.BackupAllVersionsOrganized(progress));
@@ -535,6 +539,7 @@ namespace BUGrockLauncher.Views.Controls
             }
             finally
             {
+                _host?.SetBottomStatusProgress?.Invoke(null, 0, 100, false);
                 if (btn != null)
                 {
                     btn.IsEnabled = true;

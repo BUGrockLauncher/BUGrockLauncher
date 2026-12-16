@@ -358,7 +358,7 @@
                                 </Border>
                                 <!-- Live Server WebView2 -->
                                 <!-- Live Server WebView2 (Hidden initially to prevent Win32 Airspace leaks while loading) -->
-                                <wv2:WebView2 Grid.Row="1" x:Name="ServersWebView" Visibility="Visible" Margin="-20000,0,20000,0"/>
+                                <wv2:WebView2 Grid.Row="1" x:Name="ServersWebView" Visibility="Visible" AllowExternalDrop="False" Margin="-20000,0,20000,0"/>
 
                                 <!-- 3D Pixelated Magenta Purple Cube Loading Overlay -->
                                 <Border Grid.Row="1" x:Name="ServersLoadingOverlay" Background="#151720" Panel.ZIndex="10" Visibility="Visible">
@@ -534,6 +534,7 @@
                                     <TextBlock Text="Check for Updates" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
+                            <Button x:Name="InstallationsImportProfileButton" Content="📥 Import Profile" Click="ImportProfileButton_Click" Style="{StaticResource DarkButtonStyle}" Padding="12,6" Margin="0,0,8,0" FontSize="12" FontWeight="SemiBold" ToolTip="Import an exported .bugrockprofile archive"/>
                             <Button x:Name="InstallationsImportAppxButton" Content="+ Import .appx" Click="ImportButtonClicked" Style="{StaticResource DarkButtonStyle}" Padding="12,6" FontSize="12" FontWeight="Bold"/>
                         </StackPanel>
                     </Grid>
@@ -734,7 +735,7 @@
                     <TextBlock Text="|" Foreground="#232530" Margin="0,0,14,0"/>
                     <TextBlock Text="&#x1F4F6;" FontSize="11" Foreground="#38A169" Margin="0,0,6,0"/>
                     <TextBlock Text="Client Version: " Foreground="#8E92A4" FontSize="11"/>
-                    <TextBlock Text="v1.1.16" Foreground="#FFFFFF" FontSize="11"/>
+                    <TextBlock Text="v1.1.17" Foreground="#FFFFFF" FontSize="11"/>
                 </StackPanel>
 
                 <!-- Background Task Loading Progress Grid -->

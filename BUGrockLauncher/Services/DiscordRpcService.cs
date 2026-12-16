@@ -39,8 +39,9 @@ namespace BUGrockLauncher.Services
         private static long _gameStartTimestamp = 0;
         private static long _launcherStartTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        private static string _currentDetails = "Minecraft Bedrock";
+        private static string _currentDetails = "Playing Minecraft Bedrock via BUGrock Launcher";
         private static string _currentState = "In Launcher";
+        private static string _activeVersionLabel = string.Empty;
         private static string _largeImage = DISCORD_ICON_URL;
         private static string _largeText = "BUGrock Launcher";
         private static string? _smallImage = null;
@@ -103,6 +104,20 @@ namespace BUGrockLauncher.Services
             _manualServerIp = address;
             _manualServerPort = port;
             _manualServerSetTime = DateTime.UtcNow;
+        }
+
+        public static void SetActiveVersion(string? versionName)
+        {
+            _activeVersionLabel = string.IsNullOrWhiteSpace(versionName)
+                ? string.Empty
+                : versionName.Trim();
+        }
+
+        private static string FormatGameDetails()
+        {
+            return string.IsNullOrWhiteSpace(_activeVersionLabel)
+                ? "Playing Minecraft Bedrock via BUGrock Launcher"
+                : $"Playing Minecraft Bedrock v{_activeVersionLabel.TrimStart('v', 'V')}";
         }
 
         public static void ClearTargetServer()
@@ -288,6 +303,26 @@ namespace BUGrockLauncher.Services
 
                 activity["assets"] = assets;
 
+                // Interactive profile buttons (Website + Official Discord Server)
+                string discordUrl = AppConfig.DiscordInviteUrl;
+                if (string.IsNullOrWhiteSpace(discordUrl))
+                {
+                    discordUrl = "https://discord.gg/wTR5GVSEDV";
+                }
+                activity["buttons"] = new JArray
+                {
+                    new JObject
+                    {
+                        ["label"] = "🌐 BUGrock Website",
+                        ["url"] = "https://bugrocklauncher.github.io/"
+                    },
+                    new JObject
+                    {
+                        ["label"] = "💬 Join Discord",
+                        ["url"] = discordUrl
+                    }
+                };
+
                 var payload = new JObject
                 {
                     ["cmd"] = "SET_ACTIVITY",
@@ -408,14 +443,14 @@ namespace BUGrockLauncher.Services
 
                 if (activeWorld.isInWorld)
                 {
-                    _currentDetails = "Minecraft Bedrock";
+                    _currentDetails = FormatGameDetails();
                     _currentState = string.IsNullOrWhiteSpace(activeWorld.worldName)
                         ? $"{playerName} • Playing Singleplayer World"
                         : $"{playerName} • Playing Singleplayer World: {activeWorld.worldName}";
                     _largeImage = DISCORD_ICON_URL;
-                    _largeText = string.IsNullOrWhiteSpace(activeWorld.worldName)
-                        ? "Singleplayer World"
-                        : $"Singleplayer World: {activeWorld.worldName}";
+                    _largeText = string.IsNullOrWhiteSpace(_activeVersionLabel)
+                        ? "BUGrock Launcher"
+                        : $"BUGrock Launcher • v{_activeVersionLabel.TrimStart('v', 'V')}";
                     _smallImage = "steve";
                     _smallText = $"Player: {playerName}";
                     return;
@@ -423,7 +458,7 @@ namespace BUGrockLauncher.Services
 
                 if (activeServer != null)
                 {
-                    _currentDetails = "Minecraft Bedrock";
+                    _currentDetails = FormatGameDetails();
                     string addrDisplay = "";
                     if (!string.IsNullOrWhiteSpace(activeServer.Address))
                     {
@@ -439,19 +474,21 @@ namespace BUGrockLauncher.Services
                         : $"{playerName} • Playing on {activeServer.Name}";
 
                     _largeImage = DISCORD_ICON_URL;
-                    _largeText = !string.IsNullOrEmpty(addrDisplay)
-                        ? $"Server: {activeServer.Name} ({addrDisplay})"
-                        : $"Server: {activeServer.Name}";
+                    _largeText = string.IsNullOrWhiteSpace(_activeVersionLabel)
+                        ? "BUGrock Launcher"
+                        : $"BUGrock Launcher • v{_activeVersionLabel.TrimStart('v', 'V')}";
                     _smallImage = "steve";
                     _smallText = $"Player: {playerName}";
                     return;
                 }
 
                 // 4. Default / Fallback: In Main Menu
-                _currentDetails = "Minecraft Bedrock";
+                _currentDetails = FormatGameDetails();
                 _currentState = $"{playerName} • In Main Menu";
                 _largeImage = DISCORD_ICON_URL;
-                _largeText = "Minecraft Bedrock (Menu)";
+                _largeText = string.IsNullOrWhiteSpace(_activeVersionLabel)
+                    ? "BUGrock Launcher"
+                    : $"BUGrock Launcher • v{_activeVersionLabel.TrimStart('v', 'V')}";
                 _smallImage = "steve";
                 _smallText = $"Player: {playerName}";
             }
