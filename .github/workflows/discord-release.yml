@@ -3,6 +3,12 @@ name: Discord Release Notification
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.1.17). Leave empty for latest release."
+        required: false
+        type: string
 
 jobs:
   notify-discord:
@@ -11,6 +17,7 @@ jobs:
       - name: Send rich release embed to Discord
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           RELEASE_NAME: ${{ github.event.release.name }}
           RELEASE_URL: ${{ github.event.release.html_url }}
@@ -22,19 +29,25 @@ jobs:
           import json, os, urllib.request
 
           webhook_url = os.environ["DISCORD_WEBHOOK"]
-          tag = os.environ["RELEASE_TAG"]
-          url = os.environ["RELEASE_URL"]
-          body = os.environ["RELEASE_BODY"] or "New release published."
-          published_at = os.environ["PUBLISHED_AT"]
+          tag = (os.environ.get("RELEASE_TAG") or os.environ.get("INPUT_TAG") or "").strip()
           role_id = os.environ["RELEASES_ROLE_ID"]
 
-          if len(body) > 3800:
-              body = body[:3800] + "\n\n... [Read full changelog on GitHub](" + url + ")"
+          if tag:
+              api_url = f"https://api.github.com/repos/${{ github.repository }}/releases/tags/{tag}"
+          else:
+              api_url = "https://api.github.com/repos/${{ github.repository }}/releases/latest"
 
-          api_url = f"https://api.github.com/repos/${{ github.repository }}/releases/tags/{tag}"
           req = urllib.request.Request(api_url, headers={"Accept": "application/vnd.github+json"})
           with urllib.request.urlopen(req) as resp:
               release_data = json.loads(resp.read().decode("utf-8"))
+
+          tag = release_data["tag_name"]
+          url = os.environ.get("RELEASE_URL") or release_data["html_url"]
+          body = (os.environ.get("RELEASE_BODY") or release_data.get("body") or "New release published.").strip()
+          published_at = os.environ.get("PUBLISHED_AT") or release_data["published_at"]
+
+          if len(body) > 3800:
+              body = body[:3800] + "\n\n... [Read full changelog on GitHub](" + url + ")"
 
           asset_lines = []
           for asset in release_data.get("assets", []):
