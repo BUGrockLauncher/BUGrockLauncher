@@ -101,4 +101,5 @@ dotnet publish BUGrockLauncher/BUGrockLauncher.csproj -c Release -r win-x64 --se
 
 - **License**: BUGrock Launcher is free and open-source software licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE.txt](LICENSE.txt) for full terms.
 - **Third-Party Libraries**: Uses `Newtonsoft.Json` (MIT), `Microsoft.Web.WebView2` (Microsoft WebView2 SDK License), and `Epilogue` / `Tajawal` fonts (SIL OFL 1.1). See [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
+- **Project History & Attribution**: Releases prior to `v1.2.0` included code and C++ helpers adapted from [MCLauncher](https://github.com/MCMrARM/mc-w10-version-launcher) (`WUTokenHelper`, `GDKDecryptHelper`, `GDKLaunchShim`, `WUProtocol`, `VersionDownloader`, and `LinkResolver`). Starting with `v1.2.0`, all of those files were removed and rewritten from scratch in pure C# / .NET 8, making the codebase 100% original to BUGrock Launcher.
 - **Disclaimer**: **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.** *Minecraft* is a registered trademark of Mojang Synergies AB / Microsoft Corporation.
