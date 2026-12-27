@@ -1,48 +1,29 @@
 using System;
-using System.Diagnostics;
 using System.Windows.Input;
 
-namespace BUGrockLauncher.Commands {
-    /// <summary>
-    /// A command whose sole purpose is to relay its functionality to other objects by invoking delegates. The
-    /// default return value for the CanExecute method is 'true'.
-    /// See: https://stackoverflow.com/a/3531935
-    /// </summary>
-    public class RelayCommand : ICommand {
+namespace BUGrockLauncher.Commands
+{
+    public sealed class RelayCommand : ICommand
+    {
+        private readonly Action<object?> _action;
+        private readonly Func<object?, bool>? _canRun;
 
-        private readonly Action<object?> _execute;
-        private readonly Predicate<object?>? _canExecute;
-
-        /// <summary>
-        /// Creates a new command that can always execute.
-        /// </summary>
-        /// <param name="execute">The execution logic.</param>
-        public RelayCommand(Action<object?> execute) : this(execute, null) {
+        public RelayCommand(Action<object?> action, Func<object?, bool>? canRun = null)
+        {
+            _action = action ?? throw new ArgumentNullException(nameof(action));
+            _canRun = canRun;
         }
 
-        /// <summary>
-        /// Creates a new command.
-        /// </summary>
-        /// <param name="execute">The execution logic.</param>
-        /// <param name="canExecute">The execution status logic.</param>
-        public RelayCommand(Action<object?> execute, Predicate<object?>? canExecute) {
-            _execute = execute ?? throw new ArgumentNullException(nameof(execute));
-            _canExecute = canExecute;
+        public bool CanExecute(object? parameter) => _canRun == null || _canRun(parameter);
+
+        public void Execute(object? parameter) => _action(parameter);
+
+        public event EventHandler? CanExecuteChanged
+        {
+            add => CommandManager.RequerySuggested += value;
+            remove => CommandManager.RequerySuggested -= value;
         }
 
-        [DebuggerStepThrough]
-        public bool CanExecute(object? parameters) {
-            return _canExecute == null || _canExecute(parameters);
-        }
-
-        public event EventHandler? CanExecuteChanged {
-            add { CommandManager.RequerySuggested += value; }
-            remove { CommandManager.RequerySuggested -= value; }
-        }
-
-        public void Execute(object? parameters) {
-            _execute(parameters);
-        }
-
+        public static void RaiseCanExecuteChanged() => CommandManager.InvalidateRequerySuggested();
     }
 }

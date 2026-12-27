@@ -1,0 +1,62 @@
+name: Sync BUGrock Version Catalog Mirror
+
+on:
+  schedule:
+    # Sync twice daily at 00:00 and 12:00 UTC
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-catalog:
+    name: Mirror UWP & GDK Version Catalogs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Fetch and validate version catalogs
+        run: |
+          python3 - << 'EOF'
+          import json, os, urllib.request
+
+          os.makedirs("catalog", exist_ok=True)
+
+          sources = [
+              (
+                  "https://raw.githubusercontent.com/ddf8196/mc-w10-versiondb-auto-update/master/versions.json.min",
+                  "catalog/versions_uwp.json",
+                  list,
+              ),
+              (
+                  "https://raw.githubusercontent.com/MinecraftBedrockArchiver/GdkLinks/refs/heads/master/urls.min.json",
+                  "catalog/versions_gdk.json",
+                  dict,
+              ),
+          ]
+
+          for url, dest, expected_type in sources:
+              req = urllib.request.Request(url, headers={"User-Agent": "BUGrock-Catalog-Sync/1.0"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  raw = resp.read().decode("utf-8")
+              parsed = json.loads(raw)
+              if not isinstance(parsed, expected_type) or len(parsed) == 0:
+                  raise RuntimeError(f"Unexpected payload for {dest}: {type(parsed)}")
+              with open(dest, "w", encoding="utf-8", newline="\n") as f:
+                  f.write(raw)
+              print(f"Synced {dest} ({len(raw)} bytes)")
+          EOF
+
+      - name: Commit updated catalog if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add catalog/versions_uwp.json catalog/versions_gdk.json
+          if git diff --cached --quiet; then
+            echo "Catalog is already up to date."
+          else
+            git commit -m "chore(catalog): sync mirrored UWP & GDK version catalogs [skip ci]"
+            git push
+          fi

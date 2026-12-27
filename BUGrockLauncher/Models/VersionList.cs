@@ -7,211 +7,382 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Reflection;
+using System.Text.Json;
 using System.Threading.Tasks;
 using BUGrockLauncher.Helpers;
-using BUGrockLauncher.Services;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using Version = BUGrockLauncher.Models.Version;
 
-namespace BUGrockLauncher.Models {
-    public class VersionList : ObservableCollection<Version> {
+namespace BUGrockLauncher.Models
+{
+    public sealed class VersionList : ObservableCollection<Version>
+    {
+        private const string GdkManifestMarker = "MicrosoftGame.Config";
+        private const string EmbeddedUwpCatalogResource = "BUGrockLauncher.versions_uwp.json";
+        private const string EmbeddedGdkCatalogResource = "BUGrockLauncher.versions_gdk.json";
+
+        private static readonly HttpClient SharedHttpClient = CreateHttpClient();
+
+        private readonly string _uwpCachePath;
+        private readonly string _gdkCachePath;
+        private readonly string _importedRoot;
+        private readonly ICommonVersionCommands _commands;
+        private readonly PropertyChangedEventHandler _itemPropertyChanged;
+        private readonly HashSet<string> _trackedKeys = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<(string Name, PackageType PackageType, VersionType VersionType)> _preservedActiveCatalogKeys = new();
 
         public string VersionsApiUWP { get; set; }
         public string VersionsApiGDK { get; set; }
+        public string FallbackApiUWP { get; set; }
+        public string FallbackApiGDK { get; set; }
 
-        private static readonly string GDK_CONFIG_FILENAME = "MicrosoftGame.Config";
-
-        private readonly string _cacheFileUWP;
-        private readonly string _cacheFileGDK;
-        private readonly string _importedDirectory;
-        private readonly ICommonVersionCommands _commands;
-        private readonly HttpClient _client = new HttpClient();
-        private readonly HashSet<string> _dbVersions = new HashSet<string>();
-        private readonly PropertyChangedEventHandler _versionPropertyChangedHandler;
-
-        public VersionList(string cacheFileUWP, string importedDirectory, string versionsApiUWP, ICommonVersionCommands commands, PropertyChangedEventHandler versionPropertyChangedEventHandler, string cacheFileGDK, string versionsApiGDK) {
-            _cacheFileUWP = cacheFileUWP;
-            _cacheFileGDK = cacheFileGDK;
-            _importedDirectory = importedDirectory;
-            VersionsApiUWP = versionsApiUWP;
-            VersionsApiGDK = versionsApiGDK;
+        public VersionList(
+            string uwpCachePath,
+            string importedRoot,
+            string uwpEndpoint,
+            ICommonVersionCommands commands,
+            PropertyChangedEventHandler itemPropertyChanged,
+            string gdkCachePath,
+            string gdkEndpoint,
+            string? uwpFallbackEndpoint = null,
+            string? gdkFallbackEndpoint = null)
+        {
+            _uwpCachePath = uwpCachePath;
+            _gdkCachePath = gdkCachePath;
+            _importedRoot = importedRoot;
+            VersionsApiUWP = uwpEndpoint;
+            VersionsApiGDK = gdkEndpoint;
+            FallbackApiUWP = uwpFallbackEndpoint ?? AppConfig.VersionsApiUwpFallback;
+            FallbackApiGDK = gdkFallbackEndpoint ?? AppConfig.VersionsApiGdkFallback;
             _commands = commands;
-            _versionPropertyChangedHandler = versionPropertyChangedEventHandler;
-            CollectionChanged += OnCollectionChanged;
+            _itemPropertyChanged = itemPropertyChanged;
+            CollectionChanged += HandleCollectionMutation;
         }
 
-        private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) {
-            if (e.Action == NotifyCollectionChangedAction.Reset) {
-                foreach (var item in this) {
-                    item.PropertyChanged -= _versionPropertyChangedHandler;
-                    item.PropertyChanged += _versionPropertyChangedHandler;
+        private static HttpClient CreateHttpClient()
+        {
+            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("BUGrockLauncher/1.2");
+            return client;
+        }
+
+        private void HandleCollectionMutation(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            if (e.Action == NotifyCollectionChangedAction.Reset)
+            {
+                foreach (var entry in this)
+                {
+                    entry.PropertyChanged -= _itemPropertyChanged;
+                    entry.PropertyChanged += _itemPropertyChanged;
                 }
                 return;
             }
-            if (e.OldItems != null) {
-                foreach (var item in e.OldItems) {
-                    if (item is Version version) {
-                        version.PropertyChanged -= _versionPropertyChangedHandler;
-                    }
+
+            if (e.OldItems != null)
+            {
+                foreach (var oldItem in e.OldItems)
+                {
+                    if (oldItem is Version v) v.PropertyChanged -= _itemPropertyChanged;
                 }
             }
-            if (e.NewItems != null) {
-                foreach (var item in e.NewItems) {
-                    if (item is Version version) {
-                        version.PropertyChanged += _versionPropertyChangedHandler;
-                    }
+
+            if (e.NewItems != null)
+            {
+                foreach (var newItem in e.NewItems)
+                {
+                    if (newItem is Version v) v.PropertyChanged += _itemPropertyChanged;
                 }
             }
         }
 
-        public void AddRange(IEnumerable<Version> items) {
+        public void AddRange(IEnumerable<Version> entries)
+        {
             CheckReentrancy();
-            foreach (var item in items) {
-                item.PropertyChanged += _versionPropertyChangedHandler;
+            foreach (var entry in entries)
+            {
+                entry.PropertyChanged += _itemPropertyChanged;
+                Items.Add(entry);
+            }
+            OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+            OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        }
+
+        public void PrepareForReload()
+        {
+            var preserved = this.Where(v => v.VersionType == VersionType.Imported || v.IsStateChanging).ToList();
+            _trackedKeys.Clear();
+            _preservedActiveCatalogKeys.Clear();
+
+            foreach (var item in preserved)
+            {
+                if (item.VersionType == VersionType.Imported)
+                {
+                    _trackedKeys.Add(BuildImportedKey(item.GameDirectory));
+                }
+                else
+                {
+                    _trackedKeys.Add(item.Name);
+                    if (!item.IsInstance)
+                    {
+                        _preservedActiveCatalogKeys.Add((item.Name, item.PackageType, item.VersionType));
+                    }
+                }
+            }
+
+            Items.Clear();
+            foreach (var item in preserved)
+            {
                 Items.Add(item);
             }
-            OnPropertyChanged(new PropertyChangedEventArgs("Count"));
+
+            OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
             OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
             OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
         }
 
-        private void ParseListUWP(JArray? data, bool isCache) {
-            if (data == null) return;
-            var list = new List<Version>();
-            // ([name, uuid, versionType])[]
-            foreach (JArray o in data.AsEnumerable().Reverse()) {
-                if (o.Count < 3) continue;
-                string? name = o[0]?.Value<string>();
-                string? uuid = o[1]?.Value<string>();
-                if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(uuid)) continue;
-                bool exists = !_dbVersions.Add(name);
-                bool isNew = !exists && !isCache;
-                int versionType = o[2].Value<int>();
-                if (!Enum.IsDefined(typeof(VersionType), versionType) || versionType == (int)VersionType.Imported)
-                    continue;
-                list.Add(new Version(uuid, name, (VersionType)versionType, isNew, _commands, PackageType.UWP, null));
+        public async Task LoadImported()
+        {
+            string[] dirs = await Task.Run(() =>
+                Directory.Exists(_importedRoot) ? Directory.GetDirectories(_importedRoot) : Array.Empty<string>());
+
+            foreach (string dir in dirs)
+            {
+                if (_trackedKeys.Add(BuildImportedKey(dir)))
+                {
+                    PackageType pkgType = File.Exists(Path.Combine(dir, GdkManifestMarker))
+                        ? PackageType.GDK
+                        : PackageType.UWP;
+                    AddEntry(Path.GetFileName(dir), dir, pkgType);
+                }
             }
-            AddRange(list);
         }
 
-        private void ParseListGDK(JObject? data, bool isCache, VersionType versionType) {
-            if (data == null) return;
-            var list = new List<Version>();
-            foreach (var keyValue in data.Properties().Reverse()) {
-                string versionName = keyValue.Name;
-                if (keyValue.Value is not JArray urls) continue;
+        public async Task DownloadVersionsGDK()
+        {
+            string payload = await FetchCatalogWithFallbackAsync(VersionsApiGDK, FallbackApiGDK, "GDK");
+            await SaveCacheSafeAsync(_gdkCachePath, payload);
+            var parsed = await Task.Run(() => ParseGdkCatalog(payload));
+            AppendCatalogEntries(parsed, fromCache: false);
+        }
 
-                List<string> downloadUrls = new List<string>();
-                foreach (var url in urls) {
-                    string? urlStr = url?.Value<string>();
-                    if (!string.IsNullOrWhiteSpace(urlStr)) {
-                        downloadUrls.Add(urlStr);
+        public async Task DownloadVersionsUWP()
+        {
+            string payload = await FetchCatalogWithFallbackAsync(VersionsApiUWP, FallbackApiUWP, "UWP");
+            await SaveCacheSafeAsync(_uwpCachePath, payload);
+            var parsed = await Task.Run(() => ParseUwpCatalog(payload));
+            AppendCatalogEntries(parsed, fromCache: false);
+        }
+
+        public async Task LoadFromCacheGDK()
+        {
+            try
+            {
+                string? raw = await ReadCacheOrEmbeddedAsync(_gdkCachePath, EmbeddedGdkCatalogResource);
+                if (string.IsNullOrWhiteSpace(raw)) return;
+                var parsed = await Task.Run(() => ParseGdkCatalog(raw));
+                AppendCatalogEntries(parsed, fromCache: true);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Ignoring invalid GDK catalog cache: {ex.Message}");
+            }
+        }
+
+        public async Task LoadFromCacheUWP()
+        {
+            try
+            {
+                string? raw = await ReadCacheOrEmbeddedAsync(_uwpCachePath, EmbeddedUwpCatalogResource);
+                if (string.IsNullOrWhiteSpace(raw)) return;
+                var parsed = await Task.Run(() => ParseUwpCatalog(raw));
+                AppendCatalogEntries(parsed, fromCache: true);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Ignoring invalid UWP catalog cache: {ex.Message}");
+            }
+        }
+
+        public Version AddEntry(string displayName, string directoryPath, PackageType packageType)
+        {
+            string trimmed = StripPackageExtension(displayName);
+            var version = new Version(trimmed, directoryPath, _commands, packageType);
+            Add(version);
+            return version;
+        }
+
+        private static string BuildImportedKey(string directoryPath) =>
+            "IMPORTED::" + Path.GetFileName(directoryPath);
+
+        private static string StripPackageExtension(string name)
+        {
+            if (name.EndsWith(".appx", StringComparison.OrdinalIgnoreCase))
+            {
+                return name.Substring(0, name.Length - 5);
+            }
+            if (name.EndsWith(".msixvc", StringComparison.OrdinalIgnoreCase))
+            {
+                return name.Substring(0, name.Length - 7);
+            }
+            return name;
+        }
+
+        private static async Task<string> FetchCatalogWithFallbackAsync(string primaryUrl, string fallbackUrl, string label)
+        {
+            var candidates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(primaryUrl)) candidates.Add(primaryUrl.Trim());
+            if (!string.IsNullOrWhiteSpace(fallbackUrl) &&
+                !candidates.Any(u => string.Equals(u, fallbackUrl.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                candidates.Add(fallbackUrl.Trim());
+            }
+
+            Exception? lastError = null;
+            foreach (string url in candidates)
+            {
+                try
+                {
+                    using var resp = await SharedHttpClient.GetAsync(url);
+                    resp.EnsureSuccessStatusCode();
+                    string body = await resp.Content.ReadAsStringAsync();
+                    if (!string.IsNullOrWhiteSpace(body))
+                    {
+                        return body;
                     }
                 }
-                if (downloadUrls.Count == 0) continue;
-                bool exists = !_dbVersions.Add(versionName);
-                bool isNew = !exists && !isCache;
-
-                list.Add(new Version(Version.UNKNOWN_UUID, versionName, versionType, isNew, _commands, PackageType.GDK, downloadUrls));
-            }
-            AddRange(list);
-        }
-
-        private void ParseDataGDK(JObject? data, bool isCache) {
-            if (data == null) return;
-            ParseListGDK(data["release"] as JObject, isCache, VersionType.Release);
-            ParseListGDK(data["preview"] as JObject, isCache, VersionType.Preview);
-        }
-
-        public void PrepareForReload() {
-            var imported = this.Where(v => v.VersionType == VersionType.Imported).ToList();
-            _dbVersions.Clear();
-            foreach (var imp in imported) {
-                _dbVersions.Add("IMPORTED_" + Path.GetFileName(imp.GameDirectory));
-            }
-            Items.Clear();
-            foreach (var imp in imported) {
-                Items.Add(imp);
-            }
-            OnPropertyChanged(new PropertyChangedEventArgs("Count"));
-            OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
-            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
-        }
-
-        public async Task LoadImported() {
-            string[] subdirectoryEntries = await Task.Run(() => Directory.Exists(_importedDirectory) ? Directory.GetDirectories(_importedDirectory) : Array.Empty<string>());
-            foreach (string subdirectory in subdirectoryEntries) {
-                if (_dbVersions.Add("IMPORTED_" + Path.GetFileName(subdirectory))) {
-                    AddEntry(Path.GetFileName(subdirectory), subdirectory, File.Exists(Path.Combine(subdirectory, GDK_CONFIG_FILENAME)) ? PackageType.GDK : PackageType.UWP);
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    Trace.WriteLine($"{label} catalog endpoint failed ({url}): {ex.Message}");
                 }
             }
+
+            throw lastError ?? new InvalidOperationException($"No reachable {label} catalog endpoint configured.");
         }
 
-        public async Task LoadFromCacheUWP() {
-            try {
-                string data;
-                if (File.Exists(_cacheFileUWP)) {
-                    data = await File.ReadAllTextAsync(_cacheFileUWP);
-                } else {
-                    var asm = System.Reflection.Assembly.GetExecutingAssembly();
-                    using var stream = asm.GetManifestResourceStream("BUGrockLauncher.uwp_versions.json");
-                    if (stream == null) return;
-                    using var reader = new StreamReader(stream);
-                    data = await reader.ReadToEndAsync();
-                    try { File.WriteAllText(_cacheFileUWP, data); } catch { }
+        private static async Task SaveCacheSafeAsync(string path, string content)
+        {
+            await Task.Run(() =>
+            {
+                try
+                {
+                    File.WriteAllText(path, content);
                 }
-                var parsed = await Task.Run(() => JArray.Parse(data));
-                ParseListUWP(parsed, true);
-            } catch (Exception ex) {
-                Trace.WriteLine("Corrupted UWP cache file ignored: " + ex.Message);
-            }
-        }
-
-        public async Task LoadFromCacheGDK() {
-            try {
-                if (!File.Exists(_cacheFileGDK)) return;
-                string data = await File.ReadAllTextAsync(_cacheFileGDK);
-                var parsed = await Task.Run(() => JObject.Parse(data));
-                ParseDataGDK(parsed, true);
-            } catch (Exception ex) {
-                Trace.WriteLine("Corrupted GDK cache file ignored: " + ex.Message);
-            }
-        }
-
-        public async Task DownloadVersionsGDK() {
-            var resp = await _client.GetAsync(VersionsApiGDK);
-            resp.EnsureSuccessStatusCode();
-            var data = await resp.Content.ReadAsStringAsync();
-            await Task.Run(() => {
-                try { File.WriteAllText(_cacheFileGDK, data); } catch { }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"Unable to write catalog cache '{path}': {ex.Message}");
+                }
             });
-            var parsed = await Task.Run(() => JObject.Parse(data));
-            ParseDataGDK(parsed, false);
         }
 
-        public async Task DownloadVersionsUWP() {
-            var resp = await _client.GetAsync(VersionsApiUWP);
-            resp.EnsureSuccessStatusCode();
-            var data = await resp.Content.ReadAsStringAsync();
-            await Task.Run(() => {
-                try { File.WriteAllText(_cacheFileUWP, data); } catch { }
-            });
-            var parsed = await Task.Run(() => JArray.Parse(data));
-            ParseListUWP(parsed, false);
-        }
-
-        public Version AddEntry(string name, string path, PackageType packageType) {
-            string cleanName = name;
-            if (cleanName.EndsWith(".appx", StringComparison.OrdinalIgnoreCase)) {
-                cleanName = cleanName.Substring(0, cleanName.Length - 5);
-            } else if (cleanName.EndsWith(".msixvc", StringComparison.OrdinalIgnoreCase)) {
-                cleanName = cleanName.Substring(0, cleanName.Length - 7);
+        private static async Task<string?> ReadCacheOrEmbeddedAsync(string cachePath, string embeddedResourceName)
+        {
+            if (File.Exists(cachePath))
+            {
+                return await File.ReadAllTextAsync(cachePath);
             }
-            var result = new Version(cleanName, path, _commands, packageType);
-            Add(result);
-            return result;
+
+            using Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(embeddedResourceName);
+            if (stream == null) return null;
+
+            using var reader = new StreamReader(stream);
+            string content = await reader.ReadToEndAsync();
+            await SaveCacheSafeAsync(cachePath, content);
+            return content;
         }
 
+        private sealed record CatalogRecord(
+            string Name,
+            string Uuid,
+            VersionType VersionType,
+            PackageType PackageType,
+            List<string>? DownloadUrls);
+
+        private static List<CatalogRecord> ParseUwpCatalog(string json)
+        {
+            var records = new List<CatalogRecord>();
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return records;
+
+            int count = doc.RootElement.GetArrayLength();
+            for (int i = count - 1; i >= 0; i--)
+            {
+                JsonElement tuple = doc.RootElement[i];
+                if (tuple.ValueKind != JsonValueKind.Array || tuple.GetArrayLength() < 3) continue;
+
+                string? verName = tuple[0].GetString();
+                string? uuid = tuple[1].GetString();
+                if (string.IsNullOrWhiteSpace(verName) || string.IsNullOrWhiteSpace(uuid)) continue;
+                if (!tuple[2].TryGetInt32(out int rawType)) continue;
+                if (!Enum.IsDefined(typeof(VersionType), rawType) || rawType == (int)VersionType.Imported) continue;
+
+                records.Add(new CatalogRecord(verName, uuid, (VersionType)rawType, PackageType.UWP, null));
+            }
+
+            return records;
+        }
+
+        private static List<CatalogRecord> ParseGdkCatalog(string json)
+        {
+            var records = new List<CatalogRecord>();
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return records;
+
+            ExtractGdkChannel(doc.RootElement, "release", VersionType.Release, records);
+            ExtractGdkChannel(doc.RootElement, "preview", VersionType.Preview, records);
+            return records;
+        }
+
+        private static void ExtractGdkChannel(
+            JsonElement root,
+            string propertyName,
+            VersionType versionType,
+            List<CatalogRecord> destination)
+        {
+            if (!root.TryGetProperty(propertyName, out JsonElement channel) || channel.ValueKind != JsonValueKind.Object)
+            {
+                return;
+            }
+
+            var props = channel.EnumerateObject().ToList();
+            for (int i = props.Count - 1; i >= 0; i--)
+            {
+                JsonProperty entry = props[i];
+                if (entry.Value.ValueKind != JsonValueKind.Array) continue;
+
+                var urls = new List<string>();
+                foreach (JsonElement urlElem in entry.Value.EnumerateArray())
+                {
+                    if (urlElem.ValueKind == JsonValueKind.String)
+                    {
+                        string? url = urlElem.GetString();
+                        if (!string.IsNullOrWhiteSpace(url)) urls.Add(url);
+                    }
+                }
+
+                if (urls.Count == 0) continue;
+                destination.Add(new CatalogRecord(entry.Name, Version.UNKNOWN_UUID, versionType, PackageType.GDK, urls));
+            }
+        }
+
+        private void AppendCatalogEntries(List<CatalogRecord> records, bool fromCache)
+        {
+            if (records.Count == 0) return;
+
+            var built = new List<Version>(records.Count);
+            foreach (CatalogRecord rec in records)
+            {
+                bool alreadyPresent = !_trackedKeys.Add(rec.Name);
+                if (_preservedActiveCatalogKeys.Contains((rec.Name, rec.PackageType, rec.VersionType)))
+                {
+                    continue;
+                }
+                bool markNew = !alreadyPresent && !fromCache;
+                built.Add(new Version(rec.Uuid, rec.Name, rec.VersionType, markNew, _commands, rec.PackageType, rec.DownloadUrls));
+            }
+
+            AddRange(built);
+        }
     }
 }

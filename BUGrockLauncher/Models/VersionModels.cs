@@ -1,513 +1,541 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using BUGrockLauncher.Helpers;
 
-namespace BUGrockLauncher.Models {
-
-    public struct MinecraftPackageFamilies {
+namespace BUGrockLauncher.Models
+{
+    public static class MinecraftPackageFamilies
+    {
         public const string MINECRAFT = "Microsoft.MinecraftUWP_8wekyb3d8bbwe";
         public const string MINECRAFT_PREVIEW = "Microsoft.MinecraftWindowsBeta_8wekyb3d8bbwe";
     }
 
-    public class NotifyPropertyChangedBase : INotifyPropertyChanged {
+    public abstract class NotifyPropertyChangedBase : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler? PropertyChanged;
 
-            public event PropertyChangedEventHandler? PropertyChanged;
+        protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+    }
 
-            protected void OnPropertyChanged(string name) {
-                if (PropertyChanged != null)
-                    PropertyChanged(this, new PropertyChangedEventArgs(name));
-            }
+    public interface ICommonVersionCommands
+    {
+        ICommand LaunchCommand { get; }
+        ICommand DownloadCommand { get; }
+        ICommand RemoveCommand { get; }
+        ICommand? ContinueDownloadCommand => null;
+        ICommand? CancelPendingDownloadCommand => null;
+        ICommand? RenameCommand => null;
+        ICommand? DuplicateCommand => null;
+        ICommand? UpgradeCommand => null;
+        ICommand? ExportCommand => null;
+    }
 
+    public enum VersionType
+    {
+        Release = 0,
+        Beta = 1,
+        Preview = 2,
+        Imported = 100
+    }
+
+    public enum PackageType
+    {
+        UWP,
+        GDK
+    }
+
+    public enum VersionState
+    {
+        Initializing,
+        Downloading,
+        Extracting,
+        Registering,
+        Launching,
+        Unregistering,
+        CleaningUp,
+        Staging,
+        Decrypting,
+        Moving,
+        MovingData
+    }
+
+    public sealed class Version : NotifyPropertyChangedBase
+    {
+        public const string UNKNOWN_UUID = "UNKNOWN";
+
+        private string _name = string.Empty;
+        private string _gameDirectory = string.Empty;
+        private bool _isNew;
+        private bool _isInstalled;
+        private bool _isInstalledCached;
+        private int[]? _versionParts;
+        private bool _canUpgrade;
+        private VersionStateChangeInfo? _stateChangeInfo;
+
+        public Version(
+            string uuid,
+            string name,
+            VersionType versionType,
+            bool isNew,
+            ICommonVersionCommands commands,
+            PackageType packageType,
+            List<string>? downloadUrls)
+        {
+            UUID = uuid;
+            _name = name;
+            VersionType = versionType;
+            _isNew = isNew;
+            PackageType = packageType;
+            DownloadURLs = downloadUrls ?? new List<string>();
+            _gameDirectory = (versionType == VersionType.Preview ? "Minecraft-Preview-" : "Minecraft-") + name;
+
+            DownloadCommand = commands.DownloadCommand;
+            LaunchCommand = commands.LaunchCommand;
+            RemoveCommand = commands.RemoveCommand;
+            ContinueDownloadCommand = commands.ContinueDownloadCommand;
+            CancelPendingDownloadCommand = commands.CancelPendingDownloadCommand;
+            RenameCommand = commands.RenameCommand;
+            DuplicateCommand = commands.DuplicateCommand;
+            UpgradeCommand = commands.UpgradeCommand;
+            ExportCommand = commands.ExportCommand;
         }
 
-        public interface ICommonVersionCommands {
+        public Version(string name, string directory, ICommonVersionCommands commands, PackageType packageType)
+        {
+            UUID = UNKNOWN_UUID;
+            _name = name;
+            VersionType = VersionType.Imported;
+            PackageType = packageType;
+            DownloadURLs = new List<string>();
+            _gameDirectory = directory;
 
-            ICommand LaunchCommand { get; }
-
-            ICommand DownloadCommand { get; }
-
-            ICommand RemoveCommand { get; }
-
-            ICommand? RenameCommand => null;
-
-            ICommand? DuplicateCommand => null;
-
-            ICommand? UpgradeCommand => null;
-
-            ICommand? ExportCommand => null;
-
+            DownloadCommand = commands.DownloadCommand;
+            LaunchCommand = commands.LaunchCommand;
+            RemoveCommand = commands.RemoveCommand;
+            ContinueDownloadCommand = commands.ContinueDownloadCommand;
+            CancelPendingDownloadCommand = commands.CancelPendingDownloadCommand;
+            RenameCommand = commands.RenameCommand;
+            DuplicateCommand = commands.DuplicateCommand;
+            UpgradeCommand = commands.UpgradeCommand;
+            ExportCommand = commands.ExportCommand;
         }
 
-        public enum VersionType : int {
-            Release = 0,
-            Beta = 1,
-            Preview = 2,
-            Imported = 100
+        public string UUID { get; set; }
+        public VersionType VersionType { get; set; }
+        public PackageType PackageType { get; set; }
+        public List<string> DownloadURLs { get; set; }
+        public bool IsExternal { get; set; }
+        public string? InstanceId { get; set; }
+        public string? CustomInstanceName { get; set; }
+        public string? DataDirectory { get; set; }
+        public string? UpgradeTargetVersion { get; set; }
+
+        public ICommand LaunchCommand { get; set; }
+        public ICommand DownloadCommand { get; set; }
+        public ICommand RemoveCommand { get; set; }
+        public ICommand? ContinueDownloadCommand { get; set; }
+        public ICommand? CancelPendingDownloadCommand { get; set; }
+        public ICommand? RenameCommand { get; set; }
+        public ICommand? DuplicateCommand { get; set; }
+        public ICommand? UpgradeCommand { get; set; }
+        public ICommand? ExportCommand { get; set; }
+
+        public string? PendingDownloadPath { get; set; }
+        public string? PendingInstanceName { get; set; }
+        public string? PendingGameDirectory { get; set; }
+        public long PendingDownloadedBytes { get; set; }
+        public long PendingTotalBytes { get; set; }
+
+        public bool HasPendingDownload =>
+            !IsInstalled &&
+            !IsStateChanging &&
+            !string.IsNullOrEmpty(PendingDownloadPath) &&
+            File.Exists(PendingDownloadPath + ".download.part");
+
+        public double PendingDownloadPercent =>
+            PendingTotalBytes > 0
+                ? Math.Clamp(PendingDownloadedBytes * 100.0 / PendingTotalBytes, 0, 100)
+                : 0;
+
+        public string DisplayPendingDownloadStatus
+        {
+            get
+            {
+                if (!HasPendingDownload) return string.Empty;
+                double dlMb = PendingDownloadedBytes / (1024.0 * 1024.0);
+                double totMb = PendingTotalBytes / (1024.0 * 1024.0);
+                int pct = (int)Math.Round(PendingDownloadPercent);
+                return $"Paused download • {dlMb:0.0} MB / {totMb:0.0} MB ({pct}%)";
+            }
         }
 
-        public enum PackageType {
-            UWP,
-            GDK
+        public void RefreshPendingDownloadState()
+        {
+            OnPropertyChanged(nameof(HasPendingDownload));
+            OnPropertyChanged(nameof(PendingDownloadPercent));
+            OnPropertyChanged(nameof(DisplayPendingDownloadStatus));
         }
 
-        public class Version : NotifyPropertyChangedBase {
-            public static readonly string UNKNOWN_UUID = "UNKNOWN";
+        public bool IsImported => VersionType == VersionType.Imported;
+        public bool IsInstance => !string.IsNullOrEmpty(InstanceId);
+        public bool IsStateChanging => _stateChangeInfo != null;
 
-            public Version(string uuid, string name, VersionType versionType, bool isNew, ICommonVersionCommands commands, PackageType packageType, List<string>? downloadUrls) {
-                this.UUID = uuid;
-                this._name = name;
-                this.VersionType = versionType;
-                this._isNew = isNew;
-                this.DownloadCommand = commands.DownloadCommand;
-                this.LaunchCommand = commands.LaunchCommand;
-                this.RemoveCommand = commands.RemoveCommand;
-                this.RenameCommand = commands.RenameCommand;
-                this.DuplicateCommand = commands.DuplicateCommand;
-                this.UpgradeCommand = commands.UpgradeCommand;
-                this.ExportCommand = commands.ExportCommand;
-                this._gameDirectory = (versionType == VersionType.Preview ? "Minecraft-Preview-" : "Minecraft-") + name;
-                this.PackageType = packageType;
-                this.DownloadURLs = downloadUrls ?? new List<string>();
-            }
-            public Version(string name, string directory, ICommonVersionCommands commands, PackageType packageType) {
-                this.UUID = UNKNOWN_UUID;
-                this._name = name;
-                this.VersionType = VersionType.Imported;
-                this.DownloadCommand = commands.DownloadCommand;
-                this.LaunchCommand = commands.LaunchCommand;
-                this.RemoveCommand = commands.RemoveCommand;
-                this.RenameCommand = commands.RenameCommand;
-                this.DuplicateCommand = commands.DuplicateCommand;
-                this.UpgradeCommand = commands.UpgradeCommand;
-                this.ExportCommand = commands.ExportCommand;
-                this._gameDirectory = directory;
-                this.PackageType = packageType;
-                this.DownloadURLs = new List<string>();
-            }
+        public string GamePackageFamily =>
+            VersionType == VersionType.Preview ? MinecraftPackageFamilies.MINECRAFT_PREVIEW : MinecraftPackageFamilies.MINECRAFT;
 
-            public string UUID { get; set; }
-
-            private string _name = string.Empty;
-            public string Name {
-                get => _name;
-                set {
-                    if (_name != value) {
-                        _name = value;
-                        _versionParts = null;
-                        OnPropertyChanged(nameof(Name));
-                    }
-                }
-            }
-
-            public VersionType VersionType { get; set; }
-            public bool IsNew {
-                get { return _isNew; }
-                set {
-                    _isNew = value;
-                    OnPropertyChanged("IsNew");
-                }
-            }
-            public bool IsImported {
-                get => VersionType == VersionType.Imported;
-            }
-
-            public bool IsExternal { get; set; } = false;
-
-            public string DisplayVersionType => IsExternal ? "EXTERNAL" : (VersionType switch {
+        public string DisplayVersionType => IsExternal
+            ? "EXTERNAL"
+            : VersionType switch
+            {
                 VersionType.Preview => "PREVIEW",
                 VersionType.Beta => "BETA",
                 VersionType.Imported => "IMPORTED",
                 _ => "RELEASE"
-            });
+            };
 
-            private string _gameDirectory = string.Empty;
-            public string GameDirectory {
-                get => _gameDirectory;
-                set {
-                    if (_gameDirectory != value) {
-                        _gameDirectory = value;
-                        _isInstalledCached = false;
-                        OnPropertyChanged(nameof(GameDirectory));
-                    }
-                }
+        public string Name
+        {
+            get => _name;
+            set
+            {
+                if (_name == value) return;
+                _name = value;
+                _versionParts = null;
+                OnPropertyChanged();
             }
-
-            public PackageType PackageType { get; set; }
-
-            public List<string> DownloadURLs { get; set; }
-
-            public string GamePackageFamily {
-                get => VersionType == VersionType.Preview ? MinecraftPackageFamilies.MINECRAFT_PREVIEW : MinecraftPackageFamilies.MINECRAFT;
-            }
-
-            private bool _isInstalled = false;
-            private bool _isInstalledCached = false;
-
-            public bool IsInstalled {
-                get {
-                    if (!_isInstalledCached) {
-                        _isInstalled = !string.IsNullOrEmpty(GameDirectory) && Directory.Exists(GameDirectory);
-                        _isInstalledCached = true;
-                    }
-                    return _isInstalled;
-                }
-                set {
-                    _isInstalled = value;
-                    _isInstalledCached = true;
-                    OnPropertyChanged(nameof(IsInstalled));
-                }
-            }
-
-            private int[]? _versionParts = null;
-            public int[] VersionParts {
-                get {
-                    if (_versionParts == null) {
-                        _versionParts = ParseVersionParts(Name);
-                    }
-                    return _versionParts;
-                }
-            }
-
-            public static int[] ParseVersionParts(string? v) => VersionComparerHelper.ParseVersionParts(v);
-
-            public string? InstanceId { get; set; }
-            public string? CustomInstanceName { get; set; }
-            public string? DataDirectory { get; set; }
-            public bool IsInstance => !string.IsNullOrEmpty(InstanceId);
-
-            private bool _canUpgrade = false;
-            public bool CanUpgrade {
-                get => _canUpgrade;
-                set {
-                    _canUpgrade = value;
-                    OnPropertyChanged("CanUpgrade");
-                }
-            }
-            public string? UpgradeTargetVersion { get; set; }
-
-            public ICommand? RenameCommand { get; set; }
-            public ICommand? DuplicateCommand { get; set; }
-            public ICommand? UpgradeCommand { get; set; }
-            public ICommand? ExportCommand { get; set; }
-
-            public string DisplayName {
-                get {
-                    if (!string.IsNullOrEmpty(CustomInstanceName)) {
-                        return CustomInstanceName;
-                    }
-                    if (IsExternal) {
-                        return Name + " (External)";
-                    }
-                    string typeTag = "";
-                    if (VersionType == VersionType.Beta)
-                        typeTag = "(beta)";
-                    else if (VersionType == VersionType.Preview)
-                        typeTag = "(preview)";
-                    string packageTypeTag = "";
-                    if (PackageType == PackageType.GDK) {
-                        packageTypeTag += "GDK";
-                    } else if (PackageType == PackageType.UWP) {
-                        packageTypeTag += "UWP";
-                    }
-
-                    return Name + " - " + packageTypeTag + (typeTag.Length > 0 ? " " + typeTag : "") + (IsNew ? " (NEW!)" : "");
-                }
-            }
-            public string DisplayInstallStatus {
-                get {
-                    if (IsExternal) {
-                        return "External Installation (Microsoft Store / Windows)";
-                    }
-                    if (IsInstalled) {
-                        if (!string.IsNullOrEmpty(CustomInstanceName)) {
-                            return $"Version {Name} • Installed in instances\\{Path.GetFileName(GameDirectory)}";
-                        }
-                        return "Installed";
-                    }
-                    return "Not installed";
-                }
-            }
-
-            public ICommand LaunchCommand { get; set; }
-            public ICommand DownloadCommand { get; set; }
-            public ICommand RemoveCommand { get; set; }
-
-            private VersionStateChangeInfo? _stateChangeInfo;
-            private bool _isNew = false;
-            public VersionStateChangeInfo? StateChangeInfo {
-                get { return _stateChangeInfo; }
-                set { _stateChangeInfo = value; OnPropertyChanged("StateChangeInfo"); OnPropertyChanged("IsStateChanging"); }
-            }
-
-            public bool IsStateChanging => StateChangeInfo != null;
-
-            public void UpdateInstallStatus() {
-                _isInstalled = !string.IsNullOrEmpty(GameDirectory) && Directory.Exists(GameDirectory);
-                _isInstalledCached = true;
-                OnPropertyChanged("IsInstalled");
-                OnPropertyChanged("DisplayName");
-                OnPropertyChanged("DisplayInstallStatus");
-            }
-
-            public void CheckCanUpgrade(IEnumerable<Version> allVersions) {
-                if (!IsInstalled || IsExternal) {
-                    CanUpgrade = false;
-                    UpgradeTargetVersion = null;
-                    return;
-                }
-                var newer = allVersions
-                    .Where(o => !o.IsInstance && o.VersionType == this.VersionType && o.PackageType == this.PackageType)
-                    .Where(o => VersionComparerHelper.CompareVersionStrings(o.Name, this.Name) > 0)
-                    .OrderByDescending(o => o.Name, Comparer<string>.Create(VersionComparerHelper.CompareVersionStrings))
-                    .FirstOrDefault();
-
-                if (newer != null) {
-                    CanUpgrade = true;
-                    UpgradeTargetVersion = newer.Name;
-                } else {
-                    CanUpgrade = false;
-                    UpgradeTargetVersion = null;
-                }
-            }
-
         }
 
-        public enum VersionState {
-            Initializing,
-            Downloading,
-            Extracting,
-            Registering,
-            Launching,
-            Unregistering,
-            CleaningUp,
-            Staging,
-            Decrypting,
-            Moving,
-            MovingData
+        public bool IsNew
+        {
+            get => _isNew;
+            set
+            {
+                if (_isNew == value) return;
+                _isNew = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public string GameDirectory
+        {
+            get => _gameDirectory;
+            set
+            {
+                if (_gameDirectory == value) return;
+                _gameDirectory = value;
+                _isInstalledCached = false;
+                OnPropertyChanged();
+            }
+        }
+
+        public bool IsInstalled
+        {
+            get
+            {
+                if (!_isInstalledCached)
+                {
+                    _isInstalled = !string.IsNullOrEmpty(GameDirectory) && Directory.Exists(GameDirectory);
+                    _isInstalledCached = true;
+                }
+                return _isInstalled;
+            }
+            set
+            {
+                _isInstalled = value;
+                _isInstalledCached = true;
+                OnPropertyChanged();
+            }
+        }
+
+        public bool CanUpgrade
+        {
+            get => _canUpgrade;
+            set
+            {
+                if (_canUpgrade == value) return;
+                _canUpgrade = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public VersionStateChangeInfo? StateChangeInfo
+        {
+            get => _stateChangeInfo;
+            set
+            {
+                _stateChangeInfo = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsStateChanging));
+                OnPropertyChanged(nameof(HasPendingDownload));
+            }
+        }
+
+        public int[] VersionParts => _versionParts ??= VersionComparerHelper.ParseVersionParts(Name);
+
+        public static int[] ParseVersionParts(string? value) => VersionComparerHelper.ParseVersionParts(value);
+
+        public string DisplayName
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(CustomInstanceName)) return CustomInstanceName;
+                if (IsExternal) return $"{Name} (External)";
+
+                string pkgTag = PackageType == PackageType.GDK ? "GDK" : "UWP";
+                string channelTag = VersionType switch
+                {
+                    VersionType.Beta => " (beta)",
+                    VersionType.Preview => " (preview)",
+                    _ => string.Empty
+                };
+                string newBadge = IsNew ? " (NEW!)" : string.Empty;
+                return $"{Name} - {pkgTag}{channelTag}{newBadge}";
+            }
+        }
+
+        public string DisplayInstallStatus
+        {
+            get
+            {
+                if (IsExternal) return "External Installation (Microsoft Store / Windows)";
+                if (!IsInstalled) return "Not installed";
+
+                return !string.IsNullOrEmpty(CustomInstanceName)
+                    ? $"Version {Name} • Installed in instances\\{Path.GetFileName(GameDirectory)}"
+                    : "Installed";
+            }
+        }
+
+        public void UpdateInstallStatus()
+        {
+            _isInstalled = !string.IsNullOrEmpty(GameDirectory) && Directory.Exists(GameDirectory);
+            _isInstalledCached = true;
+            OnPropertyChanged(nameof(IsInstalled));
+            OnPropertyChanged(nameof(DisplayName));
+            OnPropertyChanged(nameof(DisplayInstallStatus));
+        }
+
+        public void CheckCanUpgrade(IEnumerable<Version> catalog)
+        {
+            if (!IsInstalled || IsExternal)
+            {
+                CanUpgrade = false;
+                UpgradeTargetVersion = null;
+                return;
+            }
+
+            Version? newest = catalog
+                .Where(c => !c.IsInstance && c.VersionType == VersionType && c.PackageType == PackageType)
+                .Where(c => VersionComparerHelper.CompareVersionStrings(c.Name, Name) > 0)
+                .OrderByDescending(c => c.Name, Comparer<string>.Create(VersionComparerHelper.CompareVersionStrings))
+                .FirstOrDefault();
+
+            CanUpgrade = newest != null;
+            UpgradeTargetVersion = newest?.Name;
+        }
+    }
+
+    public sealed class VersionStateChangeInfo : NotifyPropertyChangedBase
+    {
+        private static readonly SolidColorBrush EmeraldAccent = CreateFrozenBrush(0x38, 0xA1, 0x69);
+        private static readonly SolidColorBrush EmeraldBadgeBg = CreateFrozenBrush(0x1C, 0x2E, 0x22);
+        private static readonly SolidColorBrush MagentaAccent = CreateFrozenBrush(0xD0, 0x5C, 0xE3);
+        private static readonly SolidColorBrush MagentaBadgeBg = CreateFrozenBrush(0x2B, 0x15, 0x30);
+
+        private readonly ChromeSpeedCalculator _speedTracker = new(windowSizeSeconds: 5);
+        private VersionState _state;
+        private long _progress;
+        private long _maxProgress;
+        private string _downloadSpeedText = string.Empty;
+        private ICommand? _cancelCommand;
+
+        public VersionStateChangeInfo(VersionState initialState)
+        {
+            _state = initialState;
+            if (_state == VersionState.Downloading) _speedTracker.Start();
+        }
+
+        private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
+        public VersionState VersionState
+        {
+            get => _state;
+            set
+            {
+                _state = value;
+                _progress = 0;
+                _maxProgress = 0;
+                if (_state == VersionState.Downloading) _speedTracker.Start();
+                else _speedTracker.Reset();
+                _downloadSpeedText = string.Empty;
+
+                OnPropertyChanged(nameof(Progress));
+                OnPropertyChanged(nameof(MaxProgress));
+                OnPropertyChanged(nameof(DownloadSpeedText));
+                OnPropertyChanged(nameof(SpeedVisibility));
+                OnPropertyChanged(nameof(IsProgressIndeterminate));
+                OnPropertyChanged(nameof(DisplayStatus));
+                OnPropertyChanged(nameof(StateAccentBrush));
+                OnPropertyChanged(nameof(StateBadgeBackgroundBrush));
+            }
+        }
+
+        public bool IsProgressIndeterminate => _maxProgress == 0;
+
+        public string DownloadSpeedText
+        {
+            get => _downloadSpeedText;
+            private set
+            {
+                if (_downloadSpeedText == value) return;
+                _downloadSpeedText = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(SpeedVisibility));
+            }
+        }
+
+        public Visibility SpeedVisibility =>
+            _state == VersionState.Downloading && !string.IsNullOrEmpty(_downloadSpeedText)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
+        public long Progress
+        {
+            get => _progress;
+            set
+            {
+                _progress = value;
+                if (_state == VersionState.Downloading)
+                {
+                    DownloadSpeedText = _speedTracker.UpdateProgress(value);
+                }
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(DisplayStatus));
+            }
+        }
+
+        public long MaxProgress
+        {
+            get => _maxProgress;
+            set
+            {
+                _maxProgress = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(DisplayStatus));
+                OnPropertyChanged(nameof(IsProgressIndeterminate));
+            }
+        }
+
+        public ICommand? CancelCommand
+        {
+            get => _cancelCommand;
+            set
+            {
+                _cancelCommand = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasCancelCommand));
+            }
+        }
+
+        public bool HasCancelCommand => _cancelCommand != null;
+
+        public string DisplayStatus
+        {
+            get
+            {
+                switch (_state)
+                {
+                    case VersionState.Initializing: return "Preparing...";
+                    case VersionState.Downloading:
+                        if (MaxProgress > 0)
+                        {
+                            double currentMb = Progress / (1024.0 * 1024.0);
+                            double totalMb = MaxProgress / (1024.0 * 1024.0);
+                            int pct = (int)Math.Clamp(Progress * 100.0 / MaxProgress, 0, 100);
+                            return $"Downloading... {currentMb:0.0} MB / {totalMb:0.0} MB ({pct}%)";
+                        }
+                        return $"Downloading... {Progress / (1024.0 * 1024.0):0.0} MB";
+                    case VersionState.Extracting:
+                        if (MaxProgress > 0)
+                        {
+                            int pct = (int)Math.Clamp(Progress * 100.0 / MaxProgress, 0, 100);
+                            return $"Extracting... {pct}% ({100 - pct}% remaining)";
+                        }
+                        return "Extracting...";
+                    case VersionState.Staging:
+                        if (MaxProgress > 0)
+                        {
+                            int pct = (int)Math.Clamp(Progress * 100.0 / MaxProgress, 0, 100);
+                            return $"Staging package... {pct}% ({100 - pct}% remaining)";
+                        }
+                        return "Staging package...";
+                    case VersionState.Registering: return "Registering package...";
+                    case VersionState.Launching: return "Launching...";
+                    case VersionState.Unregistering: return "Unregistering package...";
+                    case VersionState.CleaningUp: return "Cleaning up...";
+                    case VersionState.Decrypting: return "Extracting Minecraft.Windows.exe...";
+                    case VersionState.Moving: return "Finalizing instance files...";
+                    case VersionState.MovingData: return "Binding portable data...";
+                    default: return "Processing...";
+                }
+            }
+        }
+
+        public Brush StateAccentBrush => _state switch
+        {
+            VersionState.Extracting or VersionState.Staging or VersionState.Decrypting
+                or VersionState.Moving or VersionState.Registering or VersionState.Launching => EmeraldAccent,
+            _ => MagentaAccent
         };
 
-        public class VersionStateChangeInfo : NotifyPropertyChangedBase {
+        public Brush StateBadgeBackgroundBrush => _state switch
+        {
+            VersionState.Extracting or VersionState.Staging or VersionState.Decrypting
+                or VersionState.Moving or VersionState.Registering or VersionState.Launching => EmeraldBadgeBg,
+            _ => MagentaBadgeBg
+        };
+    }
 
-            private VersionState _versionState;
+    public sealed class VersionViewComparer : IComparer
+    {
+        public int Compare(object? x, object? y)
+        {
+            if (x is not Version left || y is not Version right) return 0;
 
-            private long _progress = 0;
-            private long _maxProgress = 0;
-            private readonly ChromeSpeedCalculator _speedCalculator = new(windowSizeSeconds: 5);
-            private string _downloadSpeedText = "";
+            bool leftActive = left.IsInstalled || left.IsStateChanging || left.HasPendingDownload;
+            bool rightActive = right.IsInstalled || right.IsStateChanging || right.HasPendingDownload;
+            if (leftActive != rightActive) return leftActive ? -1 : 1;
 
-            private static readonly SolidColorBrush _greenBrush;
-            private static readonly SolidColorBrush _greenBadgeBrush;
-            private static readonly SolidColorBrush _magentaBrush;
-            private static readonly SolidColorBrush _magentaBadgeBrush;
+            if (left.IsStateChanging != right.IsStateChanging) return left.IsStateChanging ? -1 : 1;
+            if (left.HasPendingDownload != right.HasPendingDownload) return left.HasPendingDownload ? -1 : 1;
+            if (left.IsInstalled != right.IsInstalled) return left.IsInstalled ? -1 : 1;
 
-            static VersionStateChangeInfo() {
-                _greenBrush = new SolidColorBrush(Color.FromRgb(0x38, 0xA1, 0x69));
-                _greenBrush.Freeze();
-                _greenBadgeBrush = new SolidColorBrush(Color.FromRgb(0x1C, 0x2E, 0x22));
-                _greenBadgeBrush.Freeze();
-                _magentaBrush = new SolidColorBrush(Color.FromRgb(0xD0, 0x5C, 0xE3));
-                _magentaBrush.Freeze();
-                _magentaBadgeBrush = new SolidColorBrush(Color.FromRgb(0x2B, 0x15, 0x30));
-                _magentaBadgeBrush.Freeze();
-            }
+            int verOrder = VersionComparerHelper.CompareVersionParts(right.VersionParts, left.VersionParts);
+            if (verOrder != 0) return verOrder;
 
-            public VersionStateChangeInfo(VersionState versionState) {
-                _versionState = versionState;
-                if (_versionState == VersionState.Downloading) {
-                    _speedCalculator.Start();
-                }
-            }
+            int nameOrder = string.Compare(left.DisplayName, right.DisplayName, StringComparison.OrdinalIgnoreCase);
+            if (nameOrder != 0) return nameOrder;
 
-            public VersionState VersionState {
-                get { return _versionState; }
-                set {
-                    _versionState = value;
-                    _progress = 0;
-                    _maxProgress = 0;
-                    if (_versionState == VersionState.Downloading) {
-                        _speedCalculator.Start();
-                    } else {
-                        _speedCalculator.Reset();
-                    }
-                    _downloadSpeedText = "";
-                    OnPropertyChanged("Progress");
-                    OnPropertyChanged("MaxProgress");
-                    OnPropertyChanged("DownloadSpeedText");
-                    OnPropertyChanged("SpeedVisibility");
-                    OnPropertyChanged("IsProgressIndeterminate");
-                    OnPropertyChanged("DisplayStatus");
-                    OnPropertyChanged("StateAccentBrush");
-                    OnPropertyChanged("StateBadgeBackgroundBrush");
-                }
-            }
-
-            public bool IsProgressIndeterminate {
-                get {
-                    return _maxProgress == 0;
-                }
-            }
-
-            public string DownloadSpeedText {
-                get => _downloadSpeedText;
-                private set {
-                    if (_downloadSpeedText != value) {
-                        _downloadSpeedText = value;
-                        OnPropertyChanged("DownloadSpeedText");
-                        OnPropertyChanged("SpeedVisibility");
-                    }
-                }
-            }
-
-            public Visibility SpeedVisibility =>
-                (_versionState == VersionState.Downloading && !string.IsNullOrEmpty(_downloadSpeedText))
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-
-            public long Progress {
-                get { return _progress; }
-                set {
-                    _progress = value;
-                    if (_versionState == VersionState.Downloading) {
-                        DownloadSpeedText = _speedCalculator.UpdateProgress(value);
-                    }
-                    OnPropertyChanged("Progress");
-                    OnPropertyChanged("DisplayStatus");
-                }
-            }
-
-            public long MaxProgress {
-                get { return _maxProgress; }
-                set {
-                    _maxProgress = value;
-                    OnPropertyChanged("MaxProgress");
-                    OnPropertyChanged("DisplayStatus");
-                    OnPropertyChanged("IsProgressIndeterminate");
-                }
-            }
-
-            public string DisplayStatus {
-                get {
-                    switch (_versionState) {
-                        case VersionState.Initializing: return "Preparing...";
-                        case VersionState.Downloading:
-                            if (MaxProgress > 0) {
-                                double progMB = (double)Progress / (1024.0 * 1024.0);
-                                double maxMB = (double)MaxProgress / (1024.0 * 1024.0);
-                                int percent = (int)Math.Clamp((Progress * 100.0) / MaxProgress, 0, 100);
-                                return $"Downloading... {progMB:0.0} MB / {maxMB:0.0} MB ({percent}%)";
-                            }
-                            return $"Downloading... {((double)Progress / (1024.0 * 1024.0)):0.0} MB";
-                        case VersionState.Extracting:
-                            if (MaxProgress > 0) {
-                                int percent = (int)Math.Clamp((Progress * 100.0) / MaxProgress, 0, 100);
-                                int remaining = 100 - percent;
-                                return $"Extracting... {percent}% ({remaining}% remaining)";
-                            }
-                            return "Extracting...";
-                        case VersionState.Registering: return "Registering package...";
-                        case VersionState.Launching: return "Launching...";
-                        case VersionState.Unregistering: return "Unregistering package...";
-                        case VersionState.CleaningUp: return "Cleaning up...";
-                        case VersionState.Staging:
-                            if (MaxProgress > 0) {
-                                int percent = (int)Math.Clamp((Progress * 100.0) / MaxProgress, 0, 100);
-                                int remaining = 100 - percent;
-                                return $"Staging package... {percent}% ({remaining}% remaining)";
-                            }
-                            return "Staging package... (this might take a few minutes)";
-                        case VersionState.Decrypting: return "Copying decrypted Minecraft.Windows.exe...";
-                        case VersionState.Moving: return "Copying other game files...";
-                        case VersionState.MovingData: return "Restoring Minecraft worlds...";
-                        default: return "Processing...";
-                    }
-                }
-            }
-
-            public Brush StateAccentBrush {
-                get {
-                    switch (_versionState) {
-                        case VersionState.Extracting:
-                        case VersionState.Staging:
-                        case VersionState.Decrypting:
-                        case VersionState.Moving:
-                        case VersionState.Registering:
-                        case VersionState.Launching:
-                            return _greenBrush;
-                        default:
-                            return _magentaBrush;
-                    }
-                }
-            }
-
-            public Brush StateBadgeBackgroundBrush {
-                get {
-                    switch (_versionState) {
-                        case VersionState.Extracting:
-                        case VersionState.Staging:
-                        case VersionState.Decrypting:
-                        case VersionState.Moving:
-                        case VersionState.Registering:
-                        case VersionState.Launching:
-                            return _greenBadgeBrush;
-                        default:
-                            return _magentaBadgeBrush;
-                    }
-                }
-            }
-
-            private ICommand? _cancelCommand = null;
-
-            public ICommand? CancelCommand {
-                get => _cancelCommand;
-                set {
-                    _cancelCommand = value;
-                    OnPropertyChanged("CancelCommand");
-                    OnPropertyChanged("HasCancelCommand");
-                }
-            }
-
-            public bool HasCancelCommand {
-                get => CancelCommand != null;
-            }
-
+            return left.PackageType.CompareTo(right.PackageType);
         }
 
-        public class VersionViewComparer : System.Collections.IComparer {
-            public int Compare(object? x, object? y) {
-                if (x is not Version v1 || y is not Version v2) return 0;
-
-                // 1. Installed or StateChanging versions come first!
-                bool active1 = v1.IsInstalled || v1.IsStateChanging;
-                bool active2 = v2.IsInstalled || v2.IsStateChanging;
-
-                if (active1 != active2) {
-                    return active1 ? -1 : 1; // Installed / Active versions at the very top
-                }
-
-                // Within the active group: Installed comes before StateChanging
-                if (v1.IsInstalled != v2.IsInstalled) {
-                    return v1.IsInstalled ? -1 : 1;
-                }
-
-                // 2. Sort by version number DESCENDING (newest version first) using cached int[] parts
-                int vComp = CompareVersionParts(v2.VersionParts, v1.VersionParts);
-                if (vComp != 0) return vComp;
-
-                // 3. Tie-breaker by DisplayName / custom instance name
-                int nameComp = string.Compare(v1.DisplayName, v2.DisplayName, StringComparison.OrdinalIgnoreCase);
-                if (nameComp != 0) return nameComp;
-
-                return v1.PackageType.CompareTo(v2.PackageType);
-            }
-
-            public static int CompareVersionParts(int[] p1, int[] p2) => VersionComparerHelper.CompareVersionParts(p1, p2);
-
-            public static int CompareVersionStrings(string? v1, string? v2) => VersionComparerHelper.CompareVersionStrings(v1, v2);
-        }
-
+        public static int CompareVersionParts(int[] left, int[] right) => VersionComparerHelper.CompareVersionParts(left, right);
+        public static int CompareVersionStrings(string? left, string? right) => VersionComparerHelper.CompareVersionStrings(left, right);
+    }
 }

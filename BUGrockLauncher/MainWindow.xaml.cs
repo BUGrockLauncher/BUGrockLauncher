@@ -28,8 +28,8 @@ namespace BUGrockLauncher {
     /// Interaction logic for MainWindow.xaml
     /// </summary>
     public partial class MainWindow : Window, ICommonVersionCommands {
-        private const string GDK_SHIM_NAME = @"GDKLaunchShim.exe";
-        private const string GDK_DECRYPT_HELPER_NAME = @"GDKDecryptHelper.exe";
+        private const string GDK_SHIM_NAME = @"BUGrockGdkBridge.exe";
+        private const string GDK_DECRYPT_HELPER_NAME = @"BUGrockStageCopy.exe";
         private static readonly string PREFS_PATH = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "preferences.json");
         private static readonly string IMPORTED_VERSIONS_PATH = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "imported_versions");
         private static string VERSIONS_API_UWP => AppConfig.VersionsApiUwp;
@@ -40,10 +40,10 @@ namespace BUGrockLauncher {
 
         private HashSet<CollectionViewSource> _versionListViews = new HashSet<CollectionViewSource>();
 
-        private readonly VersionDownloader _anonVersionDownloader = new VersionDownloader();
-        private readonly VersionDownloader _userVersionDownloader = new VersionDownloader();
-        private readonly Task _userVersionDownloaderLoginTask;
-        private volatile int _userVersionDownloaderLoginTaskStarted;
+        private readonly PackageDownloadService _anonDownloadService = new PackageDownloadService();
+        private readonly PackageDownloadService _userDownloadService = new PackageDownloadService();
+        private readonly Task _userAuthTask;
+        private volatile int _userAuthTaskStarted;
         private volatile bool _hasLaunchTask = false;
         private volatile bool _hasGdkExtractTask = false;
         private bool _isLoadingVersionList = false;
@@ -67,7 +67,7 @@ namespace BUGrockLauncher {
                 UserPrefs.CustomInstallDirectories = new Dictionary<string, string>();
             }
 
-            var versionsApiUWP = (!string.IsNullOrWhiteSpace(UserPrefs.VersionsApiUWP) && !UserPrefs.VersionsApiUWP.Contains("BUGrockLauncher/BUGrockLauncher")) ? UserPrefs.VersionsApiUWP : VERSIONS_API_UWP;
+            var versionsApiUWP = !string.IsNullOrWhiteSpace(UserPrefs.VersionsApiUWP) ? UserPrefs.VersionsApiUWP : VERSIONS_API_UWP;
             var versionsApiGDK = !string.IsNullOrWhiteSpace(UserPrefs.VersionsApiGDK) ? UserPrefs.VersionsApiGDK : VERSIONS_API_GDK;
             _versions = new VersionList(
                 Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "versions_uwp.json"),
@@ -76,7 +76,9 @@ namespace BUGrockLauncher {
                 this,
                 VersionEntryPropertyChanged,
                 Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "versions_gdk.json"),
-                versionsApiGDK);
+                versionsApiGDK,
+                AppConfig.VersionsApiUwpFallback,
+                AppConfig.VersionsApiGdkFallback);
 
             AnimationHelper.IsLowPerformanceMode = (UserPrefs.WebPerformanceMode == "Low");
             if (AnimationHelper.IsLowPerformanceMode) {
@@ -89,56 +91,58 @@ namespace BUGrockLauncher {
 
             ShowInstalledVersionsOnlyCheckbox.DataContext = this;
 
-            var versionListViewAll = Resources["versionListViewAll"] as CollectionViewSource;
-            if (versionListViewAll != null) {
-                versionListViewAll.Filter += new FilterEventHandler((object sender, FilterEventArgs e) => {
+            if (Resources["versionListViewAll"] is CollectionViewSource versionListViewAll) {
+                versionListViewAll.Filter += (_, e) => {
                     var v = e.Item as Version;
-                    e.Accepted = v != null && (v.IsInstalled || v.IsStateChanging || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
-                });
+                    e.Accepted = v != null && (v.IsInstalled || v.IsStateChanging || v.HasPendingDownload || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
+                };
                 versionListViewAll.Source = _versions;
                 AllVersionList.DataContext = versionListViewAll;
                 _versionListViews.Add(versionListViewAll);
             }
 
-            var versionListViewRelease = Resources["versionListViewRelease"] as CollectionViewSource;
-            versionListViewRelease.Filter += new FilterEventHandler((object sender, FilterEventArgs e) => {
-                var v = e.Item as Version;
-                e.Accepted = v.VersionType == VersionType.Release && (v.IsInstalled || v.IsStateChanging || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
-            });
-            versionListViewRelease.Source = _versions;
-            ReleaseVersionList.DataContext = versionListViewRelease;
-            _versionListViews.Add(versionListViewRelease);
+            if (Resources["versionListViewRelease"] is CollectionViewSource versionListViewRelease) {
+                versionListViewRelease.Filter += (_, e) => {
+                    var v = e.Item as Version;
+                    e.Accepted = v != null && v.VersionType == VersionType.Release && (v.IsInstalled || v.IsStateChanging || v.HasPendingDownload || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
+                };
+                versionListViewRelease.Source = _versions;
+                ReleaseVersionList.DataContext = versionListViewRelease;
+                _versionListViews.Add(versionListViewRelease);
+            }
 
-            var versionListViewBeta = Resources["versionListViewBeta"] as CollectionViewSource;
-            versionListViewBeta.Filter += new FilterEventHandler((object sender, FilterEventArgs e) => {
-                var v = e.Item as Version;
-                e.Accepted = v.VersionType == VersionType.Beta && (v.IsInstalled || v.IsStateChanging || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
-            });
-            versionListViewBeta.Source = _versions;
-            BetaVersionList.DataContext = versionListViewBeta;
-            _versionListViews.Add(versionListViewBeta);
+            if (Resources["versionListViewBeta"] is CollectionViewSource versionListViewBeta) {
+                versionListViewBeta.Filter += (_, e) => {
+                    var v = e.Item as Version;
+                    e.Accepted = v != null && v.VersionType == VersionType.Beta && (v.IsInstalled || v.IsStateChanging || v.HasPendingDownload || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
+                };
+                versionListViewBeta.Source = _versions;
+                BetaVersionList.DataContext = versionListViewBeta;
+                _versionListViews.Add(versionListViewBeta);
+            }
 
-            var versionListViewPreview = Resources["versionListViewPreview"] as CollectionViewSource;
-            versionListViewPreview.Filter += new FilterEventHandler((object sender, FilterEventArgs e) => {
-                var v = e.Item as Version;
-                e.Accepted = v.VersionType == VersionType.Preview && (v.IsInstalled || v.IsStateChanging || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
-            });
-            versionListViewPreview.Source = _versions;
-            PreviewVersionList.DataContext = versionListViewPreview;
-            _versionListViews.Add(versionListViewPreview);
+            if (Resources["versionListViewPreview"] is CollectionViewSource versionListViewPreview) {
+                versionListViewPreview.Filter += (_, e) => {
+                    var v = e.Item as Version;
+                    e.Accepted = v != null && v.VersionType == VersionType.Preview && (v.IsInstalled || v.IsStateChanging || v.HasPendingDownload || !(ShowInstalledVersionsOnlyCheckbox.IsChecked ?? false));
+                };
+                versionListViewPreview.Source = _versions;
+                PreviewVersionList.DataContext = versionListViewPreview;
+                _versionListViews.Add(versionListViewPreview);
+            }
 
-            var versionListViewImported = Resources["versionListViewImported"] as CollectionViewSource;
-            versionListViewImported.Filter += new FilterEventHandler((object sender, FilterEventArgs e) => {
-                var v = e.Item as Version;
-                e.Accepted = v.VersionType == VersionType.Imported;
-            });
+            if (Resources["versionListViewImported"] is CollectionViewSource versionListViewImported) {
+                versionListViewImported.Filter += (_, e) => {
+                    var v = e.Item as Version;
+                    e.Accepted = v != null && v.VersionType == VersionType.Imported;
+                };
+                versionListViewImported.Source = _versions;
+                ImportedVersionList.DataContext = versionListViewImported;
+                _versionListViews.Add(versionListViewImported);
+            }
 
-            versionListViewImported.Source = _versions;
-            ImportedVersionList.DataContext = versionListViewImported;
-            _versionListViews.Add(versionListViewImported);
-
-            _userVersionDownloaderLoginTask = new Task(() => {
-                _userVersionDownloader.EnableUserAuthorization();
+            _userAuthTask = new Task(() => {
+                _userDownloadService.AuthenticateUserSession();
             });
 
             // Ensure Win32 window handle is created so WebView2 and elevated Drag & Drop can initialize
@@ -211,7 +215,7 @@ namespace BUGrockLauncher {
                         lcv.CustomSort = null;
                     }
                 }
-                _versions.VersionsApiUWP = (!string.IsNullOrWhiteSpace(UserPrefs.VersionsApiUWP) && !UserPrefs.VersionsApiUWP.Contains("BUGrockLauncher/BUGrockLauncher")) ? UserPrefs.VersionsApiUWP : VERSIONS_API_UWP;
+                _versions.VersionsApiUWP = !string.IsNullOrWhiteSpace(UserPrefs.VersionsApiUWP) ? UserPrefs.VersionsApiUWP : VERSIONS_API_UWP;
                 _versions.VersionsApiGDK = !string.IsNullOrWhiteSpace(UserPrefs.VersionsApiGDK) ? UserPrefs.VersionsApiGDK : VERSIONS_API_GDK;
                 _versions.PrepareForReload();
 
@@ -287,7 +291,9 @@ namespace BUGrockLauncher {
                         RenameCommand = RenameCommand,
                         DuplicateCommand = DuplicateCommand,
                         UpgradeCommand = UpgradeCommand,
-                        ExportCommand = ExportCommand
+                        ExportCommand = ExportCommand,
+                        ContinueDownloadCommand = ContinueDownloadCommand,
+                        CancelPendingDownloadCommand = CancelPendingDownloadCommand
                     };
                     ver.CheckCanUpgrade(_versions);
                     _versions.Add(ver);
@@ -295,6 +301,32 @@ namespace BUGrockLauncher {
             }
             foreach (var v in _versions) {
                 v.CheckCanUpgrade(_versions);
+                if (v.HasPendingDownload) {
+                    v.PendingDownloadPath = null;
+                    v.PendingInstanceName = null;
+                    v.PendingGameDirectory = null;
+                    v.PendingDownloadedBytes = 0;
+                    v.PendingTotalBytes = 0;
+                    v.RefreshPendingDownloadState();
+                }
+            }
+
+            foreach (PendingDownloadInfo pending in PackageDownloadService.FindPendingDownloads(InstanceManager.Instance.PackagesDirectory)) {
+                Version? target = _versions.FirstOrDefault(v =>
+                    !v.IsInstance &&
+                    !v.IsInstalled &&
+                    string.Equals(v.Name, pending.VersionName, StringComparison.OrdinalIgnoreCase) &&
+                    (int)v.VersionType == pending.VersionType &&
+                    (int)v.PackageType == pending.PackageType);
+
+                if (target != null) {
+                    target.PendingDownloadPath = pending.DestinationPath;
+                    target.PendingInstanceName = pending.ChosenInstanceName;
+                    target.PendingGameDirectory = pending.ChosenGameDirectory;
+                    target.PendingDownloadedBytes = pending.DownloadedBytes;
+                    target.PendingTotalBytes = pending.TotalBytes;
+                    target.RefreshPendingDownloadState();
+                }
             }
         }
 
@@ -305,8 +337,9 @@ namespace BUGrockLauncher {
                 return;
             }
             if (e.PropertyName == "IsInstalled" || e.PropertyName == "IsStateChanging" ||
-                e.PropertyName == "CustomInstanceName" || e.PropertyName == "CanUpgrade" ||
-                e.PropertyName == "DisplayName" || string.IsNullOrEmpty(e.PropertyName)) {
+                e.PropertyName == "HasPendingDownload" || e.PropertyName == "CustomInstanceName" ||
+                e.PropertyName == "CanUpgrade" || e.PropertyName == "DisplayName" ||
+                string.IsNullOrEmpty(e.PropertyName)) {
                 RefreshLists();
                 UpdateQuickPlayStatus();
             }

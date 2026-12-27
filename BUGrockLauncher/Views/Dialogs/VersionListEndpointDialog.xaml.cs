@@ -1,35 +1,41 @@
 using System.Windows;
-using System.Windows.Input;
+using BUGrockLauncher.Helpers;
 
 namespace BUGrockLauncher.Views.Dialogs
 {
     public partial class VersionListEndpointDialog : Window
     {
+        public delegate void SetEndpointHandler(object sender, string newUwpEndpoint, string newGdkEndpoint);
+
         public event SetEndpointHandler? OnEndpointChanged;
 
-        public delegate void SetEndpointHandler(object sender, string newUwpIdsEndpoint, string newGdkPackageUrlsEndpoint);
+        public VersionListEndpointDialog(string currentUwpEndpoint, string currentGdkEndpoint = "")
+        {
+            InitializeComponent();
+            ModalDialogHelper.AttachCenterLock(this);
 
-        public VersionListEndpointDialog(string currentEndpoint, string currentGdkEndpoint = "") {
-            InitializeComponent();
-            BUGrockLauncher.Helpers.ModalDialogHelper.AttachCenterLock(this);
-            EndpointTextBox.Text = currentEndpoint;
-            GDKUrlsEndpointTextBox.Text = currentGdkEndpoint;
-            Loaded += (s, e) => (Owner as MainWindow)?.ShowModalDim();
-            Closed += (s, e) => (Owner as MainWindow)?.HideModalDim();
+            UwpEndpointInput.Text = currentUwpEndpoint ?? string.Empty;
+            GdkEndpointInput.Text = currentGdkEndpoint ?? string.Empty;
+
+            Loaded += (_, _) => (Owner as MainWindow)?.ShowModalDim();
+            Closed += (_, _) => (Owner as MainWindow)?.HideModalDim();
         }
 
-        private void Header_MouseDown(object sender, MouseButtonEventArgs e) {
-            // Drag disabled
+        private void ResetDefaultsButton_Click(object sender, RoutedEventArgs e)
+        {
+            UwpEndpointInput.Text = string.Empty;
+            GdkEndpointInput.Text = string.Empty;
         }
 
-        private void OkButton_Click(object sender, RoutedEventArgs e) {
-            OnEndpointChanged?.Invoke(this, EndpointTextBox.Text, GDKUrlsEndpointTextBox.Text);
+        private void SaveButton_Click(object sender, RoutedEventArgs e)
+        {
+            OnEndpointChanged?.Invoke(this, UwpEndpointInput.Text.Trim(), GdkEndpointInput.Text.Trim());
             Close();
         }
 
-        private void CancelButton_Click(object sender, RoutedEventArgs e) {
+        private void CloseButton_Click(object sender, RoutedEventArgs e)
+        {
             Close();
         }
     }
 }
-

@@ -117,6 +117,51 @@
         </Border>
     </DataTemplate>
 
+    <!-- Template for Paused / Resumable Download -->
+    <DataTemplate x:Key="templateVersionPausedDownload" DataType="{x:Type models:Version}">
+        <Border Background="#1C1E2A" helpers:AnimationHelper.EnableCardHover="True" BorderBrush="#F59E0B" BorderThickness="1.5" CornerRadius="8" Margin="6,3,6,10" Padding="16,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Grid.Column="0" Width="40" Height="40" Background="#14151F" BorderBrush="#F59E0B" BorderThickness="1.5" CornerRadius="8" Margin="0,0,14,0" VerticalAlignment="Center">
+                    <Image Source="pack://application:,,,/BUGrock_Launcher;component/Assets/bugrock_block.png" Width="24" Height="24" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Border>
+
+                <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding DisplayName}" FontWeight="Bold" FontSize="14" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                        <Border Background="#2D2312" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="4" Margin="10,0,0,0" Padding="6,2" VerticalAlignment="Center">
+                            <TextBlock Text="PAUSED" Foreground="#FBBF24" FontSize="10" FontWeight="Bold"/>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="{Binding DisplayPendingDownloadStatus}" Foreground="#FBBF24" FontSize="11" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                </StackPanel>
+
+                <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource DarkButtonStyle}" Command="{Binding ContinueDownloadCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" MinWidth="124" Height="38" Padding="14,6" Margin="0,0,8,0" BorderBrush="#F59E0B" ToolTip="Resume download from where it stopped">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <TextBlock Text="&#x25B6;" Foreground="#FBBF24" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Text="CONTINUE" FontSize="12" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource DangerButtonStyle}" Content="&#x1F5D1;" Command="{Binding CancelPendingDownloadCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" Width="38" Height="38" Padding="0" FontSize="14" ToolTip="Cancel and delete partial download"/>
+                </StackPanel>
+
+                <Canvas Name="pausedProgressHack" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Height="4" Margin="0,10,0,0">
+                    <ProgressBar Width="{Binding Path=ActualWidth, ElementName=pausedProgressHack, Mode=OneWay}" Height="4" Minimum="0" Maximum="100" Value="{Binding PendingDownloadPercent, Mode=OneWay}" Foreground="#F59E0B" Background="#12131A" BorderThickness="0"/>
+                </Canvas>
+            </Grid>
+        </Border>
+    </DataTemplate>
+
     <!-- Template for Version Downloading -->
     <DataTemplate x:Key="templateVersionDownloading" DataType="{x:Type models:Version}">
         <Border Background="#1C1E2A" BorderBrush="{Binding StateChangeInfo.StateAccentBrush}" BorderThickness="1.5" CornerRadius="8" Margin="6,3,6,10" Padding="16,14">
@@ -190,6 +235,9 @@
                 <DataTemplate>
                     <ContentControl x:Name="control" Content="{Binding}" ContentTemplate="{StaticResource templateVersionNotInstalled}"/>
                     <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding HasPendingDownload}" Value="True">
+                            <Setter TargetName="control" Property="ContentTemplate" Value="{StaticResource templateVersionPausedDownload}"/>
+                        </DataTrigger>
                         <DataTrigger Binding="{Binding IsInstalled}" Value="True">
                             <Setter TargetName="control" Property="ContentTemplate" Value="{StaticResource templateVersionInstalled}"/>
                         </DataTrigger>

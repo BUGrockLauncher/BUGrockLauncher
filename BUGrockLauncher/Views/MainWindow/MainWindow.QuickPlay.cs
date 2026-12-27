@@ -113,31 +113,61 @@ namespace BUGrockLauncher {
         }
 
         private Version? GetCurrentlyActiveVersion() {
-            if (_selectedQuickPlayVersion != null && _selectedQuickPlayVersion.IsInstalled) {
+            if (_selectedQuickPlayVersion != null && !_selectedQuickPlayVersion.IsExternal && _selectedQuickPlayVersion.IsInstalled) {
                 return _selectedQuickPlayVersion;
             }
 
-            try {
-                foreach (var family in new[] { MinecraftPackageFamilies.MINECRAFT, MinecraftPackageFamilies.MINECRAFT_PREVIEW }) {
-                    foreach (var pkg in new PackageManager().FindPackages(family)) {
-                        string loc = GetPackagePath(pkg);
-                        if (!string.IsNullOrEmpty(loc)) {
-                            var match = _versions.FirstOrDefault(v => !v.IsExternal && string.Equals(Path.GetFullPath(v.GameDirectory), Path.GetFullPath(loc), StringComparison.OrdinalIgnoreCase));
-                            if (match != null) {
-                                return match;
-                            }
+            Version? activeMatch = null;
+            var registeredLocations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                            var ext = GetOrCreateExternalVersion(pkg, family);
-                            if (ext != null) {
-                                return ext;
+            if (!_hasGdkExtractTask) {
+                try {
+                    foreach (var family in new[] { MinecraftPackageFamilies.MINECRAFT, MinecraftPackageFamilies.MINECRAFT_PREVIEW }) {
+                        foreach (var pkg in new PackageManager().FindPackages(family)) {
+                            string loc = GetPackagePath(pkg);
+                            if (!string.IsNullOrEmpty(loc)) {
+                                registeredLocations.Add(Path.GetFullPath(loc));
+                                var match = _versions.FirstOrDefault(v => !v.IsExternal && string.Equals(Path.GetFullPath(v.GameDirectory), Path.GetFullPath(loc), StringComparison.OrdinalIgnoreCase));
+                                if (match != null) {
+                                    activeMatch ??= match;
+                                    continue;
+                                }
+
+                                var ext = GetOrCreateExternalVersion(pkg, family);
+                                if (ext != null) {
+                                    activeMatch ??= ext;
+                                }
                             }
                         }
                     }
+
+                    var staleExternals = _versions
+                        .Where(v => v.IsExternal && (string.IsNullOrEmpty(v.GameDirectory) || !registeredLocations.Contains(Path.GetFullPath(v.GameDirectory))))
+                        .ToList();
+
+                    if (staleExternals.Count > 0) {
+                        void RemoveStale() {
+                            foreach (var stale in staleExternals) {
+                                _versions.Remove(stale);
+                                if (_selectedQuickPlayVersion == stale) {
+                                    _selectedQuickPlayVersion = null;
+                                }
+                            }
+                        }
+                        if (Dispatcher.CheckAccess()) RemoveStale();
+                        else Dispatcher.Invoke(RemoveStale);
+                    }
+                } catch {
                 }
-            } catch {
             }
 
-            return _versions.FirstOrDefault(v => v.IsInstalled);
+            if (_selectedQuickPlayVersion != null && _selectedQuickPlayVersion.IsExternal &&
+                !string.IsNullOrEmpty(_selectedQuickPlayVersion.GameDirectory) &&
+                registeredLocations.Contains(Path.GetFullPath(_selectedQuickPlayVersion.GameDirectory))) {
+                return _selectedQuickPlayVersion;
+            }
+
+            return activeMatch ?? _versions.FirstOrDefault(v => !v.IsExternal && v.IsInstalled);
         }
 
         private CancellationTokenSource? _heroCancelSource = null;

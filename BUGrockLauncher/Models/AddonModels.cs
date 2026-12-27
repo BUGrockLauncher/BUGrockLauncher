@@ -368,7 +368,11 @@ namespace BUGrockLauncher.Models
                             var di = new DirectoryInfo(sub);
                             if (seenSp.Add(di.Name))
                             {
-                                SkinPacks.Add(ScanPackFolder(sub, "SkinPack", this));
+                                var spItem = ScanPackFolder(sub, "SkinPack", this);
+                                if (spItem != null)
+                                {
+                                    SkinPacks.Add(spItem);
+                                }
                             }
                         }
                     }

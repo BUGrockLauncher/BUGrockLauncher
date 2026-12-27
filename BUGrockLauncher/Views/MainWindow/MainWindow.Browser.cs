@@ -149,9 +149,9 @@ namespace BUGrockLauncher {
                 core.AddWebResourceRequestedFilter("*banner*", CoreWebView2WebResourceContext.Image);
                 core.WebResourceRequested += (sender, args) => {
                     try {
-                        if (UserPrefs.WebPerformanceMode == "Low") {
+                        if (UserPrefs.WebPerformanceMode == "Low" && sender is CoreWebView2 wv) {
                             var ms = new MemoryStream(Transparent1x1Png);
-                            args.Response = ((CoreWebView2)sender).Environment.CreateWebResourceResponse(
+                            args.Response = wv.Environment.CreateWebResourceResponse(
                                 ms,
                                 200,
                                 "OK",
@@ -1267,8 +1267,10 @@ namespace BUGrockLauncher {
                         ServersWebView.Visibility = Visibility.Visible;
                         if (ServersLoadingOverlay != null) ServersLoadingOverlay.Visibility = Visibility.Collapsed;
                         try {
-                            ServersWebView.CoreWebView2?.Resume();
-                            ServersWebView.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+                            if (ServersWebView.CoreWebView2 != null) {
+                                ServersWebView.CoreWebView2.Resume();
+                                ServersWebView.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+                            }
                         } catch { }
                     } else {
                         // Low & Balanced:

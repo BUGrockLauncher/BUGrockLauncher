@@ -76,24 +76,20 @@ Every release is packaged into two distinct distributions available on the [**Re
 ## Building from Source
 
 ### Prerequisites
-- **Visual Studio 2022** with:
-  - `.NET desktop development` (.NET 8.0 SDK)
-  - `Desktop development with C++` (MSVC v143)
-  - Windows 10 SDK (10.0.17763.0 or newer)
-- **NuGet CLI**
+- **Visual Studio 2022** or **.NET 8.0 SDK** (`net8.0-windows10.0.17763.0`)
 
 ### Build Commands
 ```powershell
-# 1. Restore NuGet dependencies
-nuget restore BUGrockLauncher.sln
+# 1. Compile lightweight x64 helper utilities (using built-in Windows .NET Framework csc.exe)
+$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $csc /nologo /target:winexe /platform:x64 /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /out:"publish\BUGrock_Check.exe" BUGrockCheck\Program.cs
+& $csc /nologo /target:winexe /platform:x64 /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /out:"publish\BUGrockStageCopy.exe" BUGrockStageCopy\Program.cs
+& $csc /nologo /target:winexe /platform:x64 /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /out:"publish\BUGrockGdkBridge.exe" BUGrockGdkBridge\Program.cs
 
-# 2. Build native C++ helper binaries and solution
-msbuild BUGrockLauncher.sln /p:Configuration=Release /p:Platform=x64 /p:RestorePackagesConfig=true /m
-
-# 3. Publish Lite Edition
+# 2. Publish Lite Edition
 dotnet publish BUGrockLauncher/BUGrockLauncher.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish/Lite
 
-# 4. Publish Full Standalone Edition
+# 3. Publish Full Standalone Edition
 dotnet publish BUGrockLauncher/BUGrockLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/Standalone
 ```
 
@@ -102,5 +98,5 @@ dotnet publish BUGrockLauncher/BUGrockLauncher.csproj -c Release -r win-x64 --se
 ## Legal & License
 
 - **License**: BUGrock Launcher is free and open-source software licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE.txt](LICENSE.txt) for full terms.
-- **Third-Party Libraries**: Utilizes `Newtonsoft.Json` (MIT), `Microsoft.Web.WebView2` (Redistributable SDK License), and `TinyXML-2` (zlib).
+- **Third-Party Libraries**: Uses `Newtonsoft.Json` (MIT), `Microsoft.Web.WebView2` (Microsoft WebView2 SDK License), and `Epilogue` / `Tajawal` fonts (SIL OFL 1.1). See [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
 - **Disclaimer**: **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.** *Minecraft* is a registered trademark of Mojang Synergies AB / Microsoft Corporation.

@@ -73,10 +73,18 @@ namespace BUGrockLauncher.Helpers
 
         public static string VersionsApiUwp => Get(
             "VERSIONS_API_UWP",
+            "https://raw.githubusercontent.com/BUGrockLauncher/BUGrockLauncher/master/catalog/versions_uwp.json");
+
+        public static string VersionsApiUwpFallback => Get(
+            "VERSIONS_API_UWP_FALLBACK",
             "https://raw.githubusercontent.com/ddf8196/mc-w10-versiondb-auto-update/master/versions.json.min");
 
         public static string VersionsApiGdk => Get(
             "VERSIONS_API_GDK",
+            "https://raw.githubusercontent.com/BUGrockLauncher/BUGrockLauncher/master/catalog/versions_gdk.json");
+
+        public static string VersionsApiGdkFallback => Get(
+            "VERSIONS_API_GDK_FALLBACK",
             "https://raw.githubusercontent.com/MinecraftBedrockArchiver/GdkLinks/refs/heads/master/urls.min.json");
 
         public static string WuSecuredUrl => Get(

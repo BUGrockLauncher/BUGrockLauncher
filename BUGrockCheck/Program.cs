@@ -155,7 +155,7 @@ namespace BUGrockCheck
                 ref lblNet8Status, ref btnNet8Fix, "Download & Install", OnDownloadNet8, ref y, body);
 
             cardVC = CreateCheckCard("2. Visual C++ 2015–2022 Redistributable (x64)",
-                "Required by native C++ shims, GDK decryption helpers, and Bedrock engine.",
+                "Required by Minecraft Bedrock engine components on Windows.",
                 ref lblVCStatus, ref btnVCFix, "Download & Install", OnDownloadVC, ref y, body);
 
             cardWV = CreateCheckCard("3. Microsoft Edge WebView2 Runtime",

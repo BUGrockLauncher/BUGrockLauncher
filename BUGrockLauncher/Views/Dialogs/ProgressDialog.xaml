@@ -1,7 +1,7 @@
 <Window x:Class="BUGrockLauncher.Views.Dialogs.ProgressDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Cleanup for Microsoft Store install"
+        Title="BUGrock System Cleanup"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -24,21 +24,28 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- Header -->
                 <Border Grid.Row="0" Background="#181921" CornerRadius="10,10,0,0" Padding="16,12">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="🧹" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                        <TextBlock Text="System Cleanup" Foreground="#FFFFFF" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TitleLabel" Text="System Cleanup" Foreground="#FFFFFF" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Border>
 
-                <!-- Content -->
                 <StackPanel Grid.Row="1" Margin="20,18,20,20">
-                    <TextBlock Text="Cleaning up system for installing Minecraft from Microsoft Store..." Foreground="#E2E8F0" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                    <TextBlock x:Name="MessageLabel"
+                               Text="Unregistering launcher-managed packages so Microsoft Store can install cleanly..."
+                               Foreground="#E2E8F0"
+                               FontSize="12.5"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,14"/>
 
-                    <!-- Thin Magenta Indeterminate Progress Bar -->
                     <Border Background="#181921" CornerRadius="3" Height="6" SnapsToDevicePixels="True">
-                        <ProgressBar Name="progressBar" Height="6" Background="Transparent" Foreground="#D05CE3" BorderThickness="0" IsIndeterminate="True"/>
+                        <ProgressBar x:Name="ActivityBar"
+                                     Height="6"
+                                     Background="Transparent"
+                                     Foreground="#D05CE3"
+                                     BorderThickness="0"
+                                     IsIndeterminate="True"/>
                     </Border>
                 </StackPanel>
             </Grid>
