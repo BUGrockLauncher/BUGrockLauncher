@@ -1,6 +1,6 @@
 # BUGrock Launcher
 
-[![Release: v1.1.13](https://img.shields.io/badge/Release-v1.1.13-10b981?style=for-the-badge&logo=github)](https://github.com/BUGrockLauncher/BUGrockLauncher/releases)
+[![Release: v1.2.0](https://img.shields.io/badge/Release-v1.2.0-10b981?style=for-the-badge&logo=github)](https://github.com/BUGrockLauncher/BUGrockLauncher/releases)
 [![Website](https://img.shields.io/badge/Website-bugrocklauncher.github.io-9e1f9e?style=for-the-badge&logo=githubpages)](https://bugrocklauncher.github.io/)
 [![Discord](https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/wTR5GVSEDV)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-2b6cb0?style=for-the-badge&logo=windows)](https://github.com/BUGrockLauncher/BUGrockLauncher)
@@ -16,7 +16,7 @@ Every release is packaged into two distinct distributions available on the [**Re
 
 | Distribution | Download Size | Runtimes Included | Best For |
 | :--- | :--- | :--- | :--- |
-| **Full Standalone Edition** (`Full-Standalone-win-x64.zip`) | ~76 MB | **Yes** (.NET 8 Runtime + VC++ 2015-2022 + Native Shims) | **Immediate Play** — Zero prerequisites required. Runs on any clean Windows 10/11 x64 system out of the box. |
+| **Full Standalone Edition** (`Full-Standalone-win-x64.zip`) | ~73 MB | **Yes** (.NET 8 Runtime + VC++ 2015–2022 + Pure C# Helpers) | **Immediate Play** — Zero prerequisites required. Runs on any clean Windows 10/11 x64 system out of the box. |
 | **Lite Edition** (`Lite-win-x64.zip`) | ~10 MB | **No** (Uses system runtimes) | **Minimal Storage** — Fast download for systems with `.NET 8 Desktop Runtime` already installed. |
 
 ---
@@ -24,26 +24,28 @@ Every release is packaged into two distinct distributions available on the [**Re
 ## Core Features
 
 ### 1. Version Manager (GDK & UWP)
-- **Version Support**: Installs and launches official Bedrock Release, Preview, and Beta versions.
-- **Dual Package Formats**: Supports modern **GDK (`.msixvc`)** packages and legacy **UWP (`.appx`)** packages.
+- **Version Support**: Installs and launches official Bedrock Release, Preview, and Beta versions from a self-hosted version catalog mirror (`catalog/`) with automatic fallback and embedded offline catalogs.
+- **4-Worker Work-Stealing Downloader**: Splits large packages across 4 concurrent range workers with persistent **Pause & Resume** (`▶ CONTINUE` / `🗑 Cancel` cards in **Installations**) and cryptographic `FileDigest` + Microsoft Authenticode verification.
+- **Dual Package Formats**: Supports modern **GDK (`.msixvc`)** packages (via pure C# `BUGrockStageCopy` & `BUGrockGdkBridge`) and legacy **UWP (`.appx`)** packages.
 - **Import Package**: Sideload local `.appx` or `.msixvc` files via file picker or drag-and-drop.
 
-### 2. Multi-Instance Data Isolation (`Edit Instances`)
-- **Isolated Profiles**: Create, clone, rename, and manage separate game instances in the **Edit Instances** tab.
-- **Data Protection**: Each instance uses its own isolated `com.mojang` folder via directory junctions so switching versions does not overwrite or corrupt existing worlds.
-- **Safe Migration**: Backs up existing un-isolated directories prior to linking new instances.
+### 2. Multi-Instance Isolation & Profile Portability (`Edit Instances`)
+- **Isolated Profiles**: Create, clone, rename, and manage separate game instances in the **Edit Instances** tab, with live progress bars across Clone, Upgrade, and Uninstall.
+- **Export & Import (`.bugrockprofile`)**: Export full instances or worlds/data-only profiles with your settings and restore them anytime via **Import Profile**.
+- **Data Protection**: Each instance uses its own isolated `com.mojang` folder inside the launcher directory via portable junctions so switching versions does not overwrite or corrupt existing worlds.
 
-### 3. World Auto-Backup
-- **Pre-Launch Backup**: Optional pre-launch routine that compresses world folders into timestamped `.zip` files before starting the game.
+### 3. Smart Incremental World Backup
+- **Incremental Zip Backups**: Optional pre-launch or manual world backup that skips unchanged worlds and stores clean world folders (`<WorldName>_<FolderId>`) inside version-named `.zip` archives.
 - **Local Data Directory**: Quick shortcut in the sidebar to open the active Minecraft saves folder in Windows Explorer.
 
-### 4. Built-in Add-ons & Servers Browser
+### 4. Built-in Add-ons, Drag & Drop & Servers Browser
 - **Integrated Content Tabs**: Embedded WebView2 tabs for **MCPEDL** and **CurseForge** (`Add-ons & Mods`, `Texture Packs`, `Maps & Worlds`, `Skins & Packs`).
-- **Format Import**: Direct import support for `.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate`, and `.zip` archives.
+- **Elevated Drag & Drop**: Drop `.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate`, and `.zip` archives anywhere on the launcher window for automatic background detection and installation.
 - **Servers List**: Built-in `minecraftpocket-servers.com` browser with 1-click `minecraft://` quick-join.
 
-### 5. Skin Manager & Interface Settings
+### 5. Skin Manager, Discord Rich Presence & Settings
 - **3D Skin Preview**: Preview and upload custom `.png` character skins directly from the sidebar.
+- **Discord Rich Presence**: Shows your active Minecraft Bedrock version on Discord with **Website** and **Join Discord** quick buttons.
 - **Low-Performance Mode**: Toggle in **Settings & Tools** to disable UI animations on lower-end PCs.
 
 ### 6. System Diagnostics (`BUGrock_Check`)
