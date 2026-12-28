@@ -126,7 +126,11 @@ namespace BUGrockGdkBridge
                     WorkingDirectory = instanceDir,
                     UseShellExecute = false
                 };
-                Process.Start(psi);
+                Process started = Process.Start(psi);
+                if (started != null)
+                {
+                    started.WaitForExit();
+                }
                 return 0;
             }
             catch (Exception ex)

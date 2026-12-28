@@ -305,10 +305,23 @@ namespace BUGrockLauncher.Services
 
                 if (File.Exists(bridgeSrc))
                 {
-                    try { if (File.Exists(bridgeDst)) File.Delete(bridgeDst); } catch { }
-                    if (!CreateHardLinkW(bridgeDst, bridgeSrc, IntPtr.Zero))
+                    bool needsUpdate = !File.Exists(bridgeDst) ||
+                                       new FileInfo(bridgeDst).Length != new FileInfo(bridgeSrc).Length ||
+                                       File.GetLastWriteTimeUtc(bridgeDst) != File.GetLastWriteTimeUtc(bridgeSrc);
+                    if (needsUpdate)
                     {
-                        File.Copy(bridgeSrc, bridgeDst, overwrite: true);
+                        try
+                        {
+                            if (File.Exists(bridgeDst)) File.Delete(bridgeDst);
+                            if (!CreateHardLinkW(bridgeDst, bridgeSrc, IntPtr.Zero))
+                            {
+                                File.Copy(bridgeSrc, bridgeDst, overwrite: true);
+                            }
+                        }
+                        catch (IOException ex)
+                        {
+                            Trace.WriteLine($"Skipping locked bridge update at '{bridgeDst}': {ex.Message}");
+                        }
                     }
                 }
 
