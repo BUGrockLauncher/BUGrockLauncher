@@ -274,11 +274,22 @@ namespace BUGrockLauncher {
             InstanceManager.Instance.LoadInstances();
             var instances = InstanceManager.Instance.GetInstances();
             foreach (var inst in instances) {
-                var existing = _versions.FirstOrDefault(v => v.InstanceId == inst.Id);
+                string fullInstDir = !string.IsNullOrWhiteSpace(inst.GameDirectory) ? Path.GetFullPath(inst.GameDirectory) : string.Empty;
+                var existing = _versions.FirstOrDefault(v =>
+                    v.InstanceId == inst.Id ||
+                    (!v.IsExternal && !string.IsNullOrWhiteSpace(fullInstDir) && !string.IsNullOrWhiteSpace(v.GameDirectory) &&
+                     string.Equals(Path.GetFullPath(v.GameDirectory), fullInstDir, StringComparison.OrdinalIgnoreCase)));
                 if (existing != null) {
+                    existing.InstanceId = inst.Id;
                     existing.CustomInstanceName = inst.Name;
                     existing.GameDirectory = inst.GameDirectory;
                     existing.DataDirectory = inst.DataDirectory;
+                    existing.RenameCommand = RenameCommand;
+                    existing.DuplicateCommand = DuplicateCommand;
+                    existing.UpgradeCommand = UpgradeCommand;
+                    existing.ExportCommand = ExportCommand;
+                    existing.ContinueDownloadCommand = ContinueDownloadCommand;
+                    existing.CancelPendingDownloadCommand = CancelPendingDownloadCommand;
                     existing.CheckCanUpgrade(_versions);
                     existing.UpdateInstallStatus();
                 } else {
