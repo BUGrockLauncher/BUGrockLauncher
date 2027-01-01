@@ -30,6 +30,7 @@ namespace BUGrockLauncher.Services
     {
         private const string LatestReleaseApiUrl = "https://api.github.com/repos/BUGrockLauncher/BUGrockLauncher/releases/latest";
         private const string LatestReleaseWebUrl = "https://github.com/BUGrockLauncher/BUGrockLauncher/releases/latest";
+        private const string RuntimeLayoutVersion = "layout=bin-v1";
         private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(4);
 
         private static readonly string[] RuntimeFingerprintFiles =
@@ -80,7 +81,7 @@ namespace BUGrockLauncher.Services
                     parts[i] = "missing";
                 }
             }
-            string concat = string.Join("|", parts);
+            string concat = RuntimeLayoutVersion + "|" + string.Join("|", parts);
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(concat))).ToLowerInvariant();
         }
 
@@ -415,6 +416,23 @@ namespace BUGrockLauncher.Services
                     "        break\n" +
                     "    } catch {\n" +
                     "        Start-Sleep -Milliseconds 500\n" +
+                    "    }\n" +
+                    "}\n" +
+                    "$binDst = Join-Path $dst 'BUGrock_Launcher_Bin'\n" +
+                    "if (Test-Path (Join-Path $binDst 'coreclr.dll')) {\n" +
+                    "    $protectedFiles = @('BUGrock_Launcher.exe','README.md','LICENSE.txt','THIRD-PARTY-LICENSES.md','preferences.json','Log.txt','SHA256SUMS.txt')\n" +
+                    "    $protectedDirs = @('BUGrock_Launcher_Bin','instances','packages','Backups','cache','DDFW','imported_versions','versions','skins')\n" +
+                    "    Get-ChildItem -Path $binDst -File -ErrorAction SilentlyContinue | ForEach-Object {\n" +
+                    "        if ($protectedFiles -notcontains $_.Name) {\n" +
+                    "            $legacyFile = Join-Path $dst $_.Name\n" +
+                    "            if (Test-Path $legacyFile -PathType Leaf) { Remove-Item -Path $legacyFile -Force -ErrorAction SilentlyContinue }\n" +
+                    "        }\n" +
+                    "    }\n" +
+                    "    Get-ChildItem -Path $binDst -Directory -ErrorAction SilentlyContinue | ForEach-Object {\n" +
+                    "        if ($protectedDirs -notcontains $_.Name) {\n" +
+                    "            $legacyDir = Join-Path $dst $_.Name\n" +
+                    "            if (Test-Path $legacyDir -PathType Container) { Remove-Item -Path $legacyDir -Recurse -Force -ErrorAction SilentlyContinue }\n" +
+                    "        }\n" +
                     "    }\n" +
                     "}\n" +
                     "Start-Process -FilePath $exe -WorkingDirectory $dst\n" +

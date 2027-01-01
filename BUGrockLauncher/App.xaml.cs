@@ -21,6 +21,9 @@ namespace BUGrockLauncher {
             try {
                 System.IO.Directory.SetCurrentDirectory(AppPaths.RootDirectory);
             } catch { }
+            try {
+                AppPaths.CleanupLegacyRootBinaries();
+            } catch { }
             Trace.Listeners.Add(new SanitizingTraceListener(System.IO.Path.Combine(AppPaths.RootDirectory, "Log.txt")));
             Trace.AutoFlush = true;
 

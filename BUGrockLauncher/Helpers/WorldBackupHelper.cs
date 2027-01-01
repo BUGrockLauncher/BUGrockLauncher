@@ -194,7 +194,7 @@ namespace BUGrockLauncher.Helpers
 
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string baseDir = AppPaths.RootDirectory;
 
             // 1. Launcher Instances (from InstanceManager & disk)
             try

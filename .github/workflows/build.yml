@@ -46,7 +46,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path build_artifacts\Lite
           dotnet publish BUGrockLauncher\BUGrockLauncher.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o build_artifacts\Lite
-          Copy-Item -Path build_artifacts\Helpers\*.exe -Destination build_artifacts\Lite -Force
+          Copy-Item -Path build_artifacts\Helpers\BUGrock_Check.exe, build_artifacts\Helpers\BUGrockStageCopy.exe, build_artifacts\Helpers\BUGrockGdkBridge.exe -Destination build_artifacts\Lite -Force
           Copy-Item -Path README.md, LICENSE.txt, THIRD-PARTY-LICENSES.md -Destination build_artifacts\Lite -Force
           Remove-Item -Path build_artifacts\Lite\*.pdb, build_artifacts\Lite\*.xml -Force -ErrorAction SilentlyContinue
 
@@ -123,7 +123,7 @@ jobs:
               "missing"
             }
           }
-          $rtConcat = ($rtParts -join "|")
+          $rtConcat = "layout=bin-v1|" + ($rtParts -join "|")
           $sha = [System.Security.Cryptography.SHA256]::Create()
           $runtimeHash = ([BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($rtConcat)))).Replace("-", "").ToLowerInvariant()
 

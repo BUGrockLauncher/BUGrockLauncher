@@ -1,6 +1,6 @@
 # BUGrock Launcher
 
-[![Release: v1.2.0](https://img.shields.io/badge/Release-v1.2.0-10b981?style=for-the-badge&logo=github)](https://github.com/BUGrockLauncher/BUGrockLauncher/releases)
+[![Release: v1.3.4](https://img.shields.io/badge/Release-v1.3.4-10b981?style=for-the-badge&logo=github)](https://github.com/BUGrockLauncher/BUGrockLauncher/releases)
 [![Website](https://img.shields.io/badge/Website-bugrocklauncher.github.io-9e1f9e?style=for-the-badge&logo=githubpages)](https://bugrocklauncher.github.io/)
 [![Discord](https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/wTR5GVSEDV)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-2b6cb0?style=for-the-badge&logo=windows)](https://github.com/BUGrockLauncher/BUGrockLauncher)
@@ -16,7 +16,7 @@ Every release is packaged into two distinct distributions available on the [**Re
 
 | Distribution | Download Size | Runtimes Included | Best For |
 | :--- | :--- | :--- | :--- |
-| **Full Standalone Edition** (`Full-Standalone-win-x64.zip`) | ~73 MB | **Yes** (.NET 8 Runtime + VC++ 2015–2022 + Pure C# Helpers) | **Immediate Play** — Zero prerequisites required. Runs on any clean Windows 10/11 x64 system out of the box. |
+| **Full Standalone Edition** (`Full-Standalone-win-x64.zip`) | ~80 MB | **Yes** (.NET 8 Runtime + VC++ 2015–2022 + Pure C# Helpers in `BUGrock_Launcher_Bin\`) | **Immediate Play** — Zero prerequisites required. Clean root folder with smart `~3.5 MB` Delta Auto-Updates. |
 | **Lite Edition** (`Lite-win-x64.zip`) | ~10 MB | **No** (Uses system runtimes) | **Minimal Storage** — Fast download for systems with `.NET 8 Desktop Runtime` already installed. |
 
 ---
@@ -48,8 +48,10 @@ Every release is packaged into two distinct distributions available on the [**Re
 - **Discord Rich Presence**: Shows your active Minecraft Bedrock version on Discord with **Website** and **Join Discord** quick buttons.
 - **Low-Performance Mode**: Toggle in **Settings & Tools** to disable UI animations on lower-end PCs.
 
-### 6. System Diagnostics (`BUGrock_Check`)
-- **Dependency Check & Repair**: Bundled utility to check and start required Windows deployment and gaming services (`AppXSvc`, `ClipSvc`, `GamingServices`, `wuauserv`).
+### 6. Auto-Updater & System Diagnostics (`BUGrock_Check`)
+- **GitHub Auto-Updater & Delta Patches**: Automatically checks for updates on startup (configurable in **Settings & Tools**), verifies `SHA256SUMS.txt`, and downloads lightweight `~3.5 MB` app-only patches when the .NET 8 runtime layout is unchanged.
+- **Clean Root Layout**: Stores all .NET 8 runtime DLLs and helper binaries inside `BUGrock_Launcher_Bin\`, leaving only `BUGrock_Launcher.exe` and documentation in the root folder.
+- **Dependency Check & Repair**: Bundled utility to check and start required Windows deployment and gaming services (`AppXSvc`, `ClipSvc`, `GamingServices`, `wuauserv`) and verify `Microsoft.WindowsAppRuntime.1.8` for GDK `1.26+`.
 
 ---
 
@@ -82,17 +84,21 @@ Every release is packaged into two distinct distributions available on the [**Re
 
 ### Build Commands
 ```powershell
-# 1. Compile lightweight x64 helper utilities (using built-in Windows .NET Framework csc.exe)
+# 1. Compile lightweight x64 helper utilities & root bootstrapper (using built-in Windows .NET Framework csc.exe)
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /out:"publish\BUGrock_Check.exe" BUGrockCheck\Program.cs
-& $csc /nologo /target:winexe /platform:x64 /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /out:"publish\BUGrockStageCopy.exe" BUGrockStageCopy\Program.cs
-& $csc /nologo /target:winexe /platform:x64 /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /out:"publish\BUGrockGdkBridge.exe" BUGrockGdkBridge\Program.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /out:"publish\Helpers\BUGrock_Check.exe" BUGrockCheck\Program.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /out:"publish\Helpers\BUGrockStageCopy.exe" BUGrockStageCopy\Program.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /out:"publish\Helpers\BUGrockGdkBridge.exe" BUGrockGdkBridge\Program.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /win32manifest:"BUGrockLauncher\app.manifest" /out:"publish\Helpers\BUGrock_Launcher_Stub.exe" BUGrockBootstrap\Program.cs
 
 # 2. Publish Lite Edition
 dotnet publish BUGrockLauncher/BUGrockLauncher.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish/Lite
+Copy-Item publish\Helpers\BUGrock_Check.exe, publish\Helpers\BUGrockStageCopy.exe, publish\Helpers\BUGrockGdkBridge.exe -Destination publish\Lite -Force
 
-# 3. Publish Full Standalone Edition
-dotnet publish BUGrockLauncher/BUGrockLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/Standalone
+# 3. Publish Full Standalone Edition (modular layout inside BUGrock_Launcher_Bin)
+dotnet publish BUGrockLauncher/BUGrockLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish/Standalone/BUGrock_Launcher_Bin
+Copy-Item publish\Helpers\BUGrock_Check.exe, publish\Helpers\BUGrockStageCopy.exe, publish\Helpers\BUGrockGdkBridge.exe -Destination publish\Standalone\BUGrock_Launcher_Bin -Force
+Copy-Item publish\Helpers\BUGrock_Launcher_Stub.exe -Destination publish\Standalone\BUGrock_Launcher.exe -Force
 ```
 
 ---
