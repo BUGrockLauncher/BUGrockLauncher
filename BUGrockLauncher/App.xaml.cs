@@ -69,8 +69,12 @@ namespace BUGrockLauncher {
                             ? string.Empty
                             : $"\n\nHighlights:\n{update.ReleaseNotesSummary}";
 
+                        string sizeInfo = update.AssetSizeBytes > 0
+                            ? $" ({update.AssetSizeBytes / (1024.0 * 1024.0):0.1} MB{(update.IsDeltaPatch ? " quick patch" : "")})"
+                            : string.Empty;
+
                         MessageBoxResult choice = ThemedMessageBox.Show(
-                            $"A new version of BUGrock Launcher is available: {update.TagName} (Current: v{LauncherUpdateService.GetCurrentVersion()}).{notesBlock}\n\nDo you want to download and install it now?",
+                            $"A new version of BUGrock Launcher is available: {update.TagName}{sizeInfo} (Current: v{LauncherUpdateService.GetCurrentVersion()}).{notesBlock}\n\nDo you want to download and install it now?",
                             "Launcher Update Available",
                             MessageBoxButton.YesNo,
                             MessageBoxImage.Information);

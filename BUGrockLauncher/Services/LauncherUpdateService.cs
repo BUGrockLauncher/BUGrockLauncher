@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.IO.Compression;
-using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -22,13 +21,24 @@ namespace BUGrockLauncher.Services
         string AssetDownloadUrl,
         string ChecksumUrl,
         long AssetSizeBytes,
-        string ReleaseNotesSummary);
+        string ReleaseNotesSummary,
+        string? ExpectedSha256 = null,
+        bool IsDeltaPatch = false);
 
     public static class LauncherUpdateService
     {
         private const string LatestReleaseApiUrl = "https://api.github.com/repos/BUGrockLauncher/BUGrockLauncher/releases/latest";
         private const string LatestReleaseWebUrl = "https://github.com/BUGrockLauncher/BUGrockLauncher/releases/latest";
         private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(4);
+
+        private static readonly string[] RuntimeFingerprintFiles =
+        {
+            "coreclr.dll",
+            "System.Private.CoreLib.dll",
+            "PresentationFramework.dll",
+            "WebView2Loader.dll",
+            "Microsoft.Web.WebView2.Core.dll"
+        };
 
         public static System.Version GetCurrentVersion()
         {
@@ -37,11 +47,40 @@ namespace BUGrockLauncher.Services
             return new System.Version(ver.Major, Math.Max(0, ver.Minor), Math.Max(0, ver.Build));
         }
 
+        public static bool IsModularStandalone()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            return File.Exists(Path.Combine(baseDir, "coreclr.dll")) &&
+                   File.Exists(Path.Combine(baseDir, "System.Private.CoreLib.dll"));
+        }
+
         public static bool IsLiteEdition()
         {
+            if (IsModularStandalone()) return false;
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             return File.Exists(Path.Combine(baseDir, "BUGrock_Launcher.runtimeconfig.json")) ||
                    File.Exists(Path.Combine(baseDir, "BUGrock_Launcher.dll"));
+        }
+
+        public static string ComputeLocalRuntimeFingerprint()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            var parts = new string[RuntimeFingerprintFiles.Length];
+            for (int i = 0; i < RuntimeFingerprintFiles.Length; i++)
+            {
+                string path = Path.Combine(baseDir, RuntimeFingerprintFiles[i]);
+                if (File.Exists(path))
+                {
+                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072);
+                    parts[i] = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+                }
+                else
+                {
+                    parts[i] = "missing";
+                }
+            }
+            string concat = string.Join("|", parts);
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(concat))).ToLowerInvariant();
         }
 
         public static string BuildExpectedAssetName(string tagName, bool isLite)
@@ -55,6 +94,7 @@ namespace BUGrockLauncher.Services
         {
             System.Version currentVer = GetCurrentVersion();
             bool isLite = IsLiteEdition();
+            bool isModularStandalone = IsModularStandalone();
 
             using var timeoutCts = new CancellationTokenSource(CheckTimeout);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
@@ -69,7 +109,7 @@ namespace BUGrockLauncher.Services
                 if (resp.IsSuccessStatusCode)
                 {
                     string json = await resp.Content.ReadAsStringAsync(linkedCts.Token);
-                    LauncherUpdateInfo? apiUpdate = ParseLatestReleaseJson(json, currentVer, isLite);
+                    LauncherUpdateInfo? apiUpdate = await ResolveFromApiJsonAsync(http, json, currentVer, isLite, isModularStandalone, linkedCts.Token);
                     if (apiUpdate != null) return apiUpdate;
                 }
             }
@@ -99,10 +139,23 @@ namespace BUGrockLauncher.Services
                     if (tagIdx >= 0)
                     {
                         string tagName = locStr.Substring(tagIdx + 5).Trim('/');
-                        if (TryParseTagVersion(tagName, out System.Version? parsedVer) && parsedVer! > currentVer)
+                        if (TryParseTagVersion(tagName, out System.Version? parsedVer) && parsedVer > currentVer)
                         {
-                            string assetName = BuildExpectedAssetName(tagName, isLite);
                             string dlBase = $"https://github.com/BUGrockLauncher/BUGrockLauncher/releases/download/{tagName}/";
+                            if (isModularStandalone)
+                            {
+                                LauncherUpdateInfo? delta = await TrySelectDeltaFromManifestAsync(
+                                    http,
+                                    dlBase + "update-manifest.json",
+                                    dlBase,
+                                    tagName,
+                                    parsedVer,
+                                    string.Empty,
+                                    linkedCts.Token);
+                                if (delta != null) return delta;
+                            }
+
+                            string assetName = BuildExpectedAssetName(tagName, isLite);
                             return new LauncherUpdateInfo(
                                 tagName,
                                 parsedVer,
@@ -123,7 +176,13 @@ namespace BUGrockLauncher.Services
             return null;
         }
 
-        public static LauncherUpdateInfo? ParseLatestReleaseJson(string json, System.Version currentVer, bool isLite)
+        private static async Task<LauncherUpdateInfo?> ResolveFromApiJsonAsync(
+            HttpClient http,
+            string json,
+            System.Version currentVer,
+            bool isLite,
+            bool isModularStandalone,
+            CancellationToken ct)
         {
             using JsonDocument doc = JsonDocument.Parse(json);
             JsonElement root = doc.RootElement;
@@ -131,15 +190,22 @@ namespace BUGrockLauncher.Services
             if (root.TryGetProperty("prerelease", out JsonElement preEl) && preEl.ValueKind == JsonValueKind.True) return null;
 
             string? tagName = root.TryGetProperty("tag_name", out JsonElement tagEl) ? tagEl.GetString() : null;
-            if (string.IsNullOrWhiteSpace(tagName) || !TryParseTagVersion(tagName, out System.Version? latestVer) || latestVer! <= currentVer)
+            if (string.IsNullOrWhiteSpace(tagName) || !TryParseTagVersion(tagName, out System.Version? latestVer) || latestVer <= currentVer)
             {
                 return null;
             }
+
+            string rawBody = root.TryGetProperty("body", out JsonElement bodyEl) ? (bodyEl.GetString() ?? string.Empty) : string.Empty;
+            string summary = SummarizeReleaseNotes(rawBody);
 
             string expectedAsset = BuildExpectedAssetName(tagName, isLite);
             string? assetUrl = null;
             long assetSize = 0;
             string? checksumUrl = null;
+            string? manifestUrl = null;
+            string? deltaAssetUrl = null;
+            long deltaAssetSize = 0;
+            string deltaAssetName = $"BUGrock-Launcher-{tagName}-App-Update-win-x64.zip";
 
             if (root.TryGetProperty("assets", out JsonElement assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
             {
@@ -149,13 +215,21 @@ namespace BUGrockLauncher.Services
                     string? url = asset.TryGetProperty("browser_download_url", out JsonElement uEl) ? uEl.GetString() : null;
                     if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(url)) continue;
 
+                    long sz = asset.TryGetProperty("size", out JsonElement sEl) && sEl.TryGetInt64(out long sVal) ? sVal : 0;
+
                     if (string.Equals(name, expectedAsset, StringComparison.OrdinalIgnoreCase))
                     {
                         assetUrl = url;
-                        if (asset.TryGetProperty("size", out JsonElement sEl) && sEl.TryGetInt64(out long sz))
-                        {
-                            assetSize = sz;
-                        }
+                        assetSize = sz;
+                    }
+                    else if (string.Equals(name, deltaAssetName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        deltaAssetUrl = url;
+                        deltaAssetSize = sz;
+                    }
+                    else if (string.Equals(name, "update-manifest.json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        manifestUrl = url;
                     }
                     else if (string.Equals(name, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
                     {
@@ -164,10 +238,23 @@ namespace BUGrockLauncher.Services
                 }
             }
 
-            if (string.IsNullOrWhiteSpace(assetUrl)) return null;
+            if (isModularStandalone && !string.IsNullOrWhiteSpace(manifestUrl) && !string.IsNullOrWhiteSpace(deltaAssetUrl))
+            {
+                LauncherUpdateInfo? delta = await TrySelectDeltaFromManifestAsync(
+                    http,
+                    manifestUrl,
+                    null,
+                    tagName,
+                    latestVer,
+                    summary,
+                    ct,
+                    deltaAssetUrl,
+                    deltaAssetSize,
+                    checksumUrl);
+                if (delta != null) return delta;
+            }
 
-            string rawBody = root.TryGetProperty("body", out JsonElement bodyEl) ? (bodyEl.GetString() ?? string.Empty) : string.Empty;
-            string summary = SummarizeReleaseNotes(rawBody);
+            if (string.IsNullOrWhiteSpace(assetUrl)) return null;
 
             return new LauncherUpdateInfo(
                 tagName,
@@ -177,6 +264,63 @@ namespace BUGrockLauncher.Services
                 checksumUrl ?? string.Empty,
                 assetSize,
                 summary);
+        }
+
+        private static async Task<LauncherUpdateInfo?> TrySelectDeltaFromManifestAsync(
+            HttpClient http,
+            string manifestUrl,
+            string? fallbackBaseUrl,
+            string tagName,
+            System.Version latestVer,
+            string summary,
+            CancellationToken ct,
+            string? overrideDeltaUrl = null,
+            long overrideDeltaSize = 0,
+            string? checksumUrl = null)
+        {
+            try
+            {
+                string manifestJson = await http.GetStringAsync(manifestUrl, ct);
+                using JsonDocument mDoc = JsonDocument.Parse(manifestJson);
+                JsonElement mRoot = mDoc.RootElement;
+
+                string? remoteRuntimeHash = mRoot.TryGetProperty("runtimeHash", out JsonElement rhEl) ? rhEl.GetString() : null;
+                string? patchAsset = mRoot.TryGetProperty("appPatchAsset", out JsonElement paEl) ? paEl.GetString() : null;
+                string? patchSha = mRoot.TryGetProperty("appPatchSha256", out JsonElement psEl) ? psEl.GetString() : null;
+                long patchSize = mRoot.TryGetProperty("appPatchSize", out JsonElement szEl) && szEl.TryGetInt64(out long sVal) ? sVal : overrideDeltaSize;
+
+                if (string.IsNullOrWhiteSpace(remoteRuntimeHash) || string.IsNullOrWhiteSpace(patchAsset))
+                {
+                    return null;
+                }
+
+                string localRuntimeHash = ComputeLocalRuntimeFingerprint();
+                if (!string.Equals(localRuntimeHash, remoteRuntimeHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    Trace.WriteLine($"Runtime fingerprint changed ({localRuntimeHash} != {remoteRuntimeHash}); using full standalone update.");
+                    return null;
+                }
+
+                string? patchUrl = overrideDeltaUrl ?? (!string.IsNullOrWhiteSpace(fallbackBaseUrl) ? fallbackBaseUrl + patchAsset : null);
+                if (string.IsNullOrWhiteSpace(patchUrl)) return null;
+
+                Trace.WriteLine($"Runtime fingerprint matched! Using lightweight delta update '{patchAsset}' ({patchSize / 1024.0:0.0} KB).");
+                return new LauncherUpdateInfo(
+                    tagName,
+                    latestVer,
+                    patchAsset,
+                    patchUrl,
+                    checksumUrl ?? string.Empty,
+                    patchSize,
+                    summary,
+                    patchSha,
+                    IsDeltaPatch: true);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Delta manifest check skipped ({ex.Message}); falling back to full package.");
+                return null;
+            }
         }
 
         public static bool TryParseTagVersion(string? tagName, [NotNullWhen(true)] out System.Version? parsed)
@@ -234,15 +378,18 @@ namespace BUGrockLauncher.Services
                     }
                 }
 
-                if (!string.IsNullOrWhiteSpace(update.ChecksumUrl))
+                string? expectedHex = update.ExpectedSha256;
+                if (string.IsNullOrWhiteSpace(expectedHex) && !string.IsNullOrWhiteSpace(update.ChecksumUrl))
                 {
                     onProgress("Verifying SHA-256 checksum...", 100);
                     string sumsText = await http.GetStringAsync(update.ChecksumUrl, cancellationToken);
-                    string? expectedHex = FindChecksumForFile(sumsText, update.AssetName);
-                    if (!string.IsNullOrWhiteSpace(expectedHex))
-                    {
-                        VerifySha256HexOrThrow(zipPath, expectedHex);
-                    }
+                    expectedHex = FindChecksumForFile(sumsText, update.AssetName);
+                }
+
+                if (!string.IsNullOrWhiteSpace(expectedHex))
+                {
+                    onProgress("Verifying SHA-256 checksum...", 100);
+                    VerifySha256HexOrThrow(zipPath, expectedHex);
                 }
 
                 onProgress("Preparing update files...", 100);
