@@ -42,9 +42,6 @@ namespace BUGrockLauncher.Services
             "Minecraft.Windows.exe"
         };
 
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern bool CreateHardLinkW(string linkFileName, string existingFileName, IntPtr securityAttributes);
-
         public static bool IsWindowsAppRuntime18Installed(out string? detectedVersion)
         {
             detectedVersion = null;
@@ -339,11 +336,10 @@ namespace BUGrockLauncher.Services
                     {
                         try
                         {
+                            // Always copy as an independent file (never hardlink) so Desktop AppX LaunchProcess
+                            // never rejects the executable with 0x80070057 due to an external hardlink path.
                             if (File.Exists(bridgeDst)) File.Delete(bridgeDst);
-                            if (!CreateHardLinkW(bridgeDst, bridgeSrc, IntPtr.Zero))
-                            {
-                                File.Copy(bridgeSrc, bridgeDst, overwrite: true);
-                            }
+                            File.Copy(bridgeSrc, bridgeDst, overwrite: true);
                         }
                         catch (IOException ex)
                         {
