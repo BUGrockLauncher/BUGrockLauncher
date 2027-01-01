@@ -59,6 +59,35 @@ namespace BUGrockLauncher {
 
             var main = new MainWindow();
 
+            // 0. Optional startup check for BUGrock Launcher updates during splash screen
+            if (main.UserPrefs.AutoCheckLauncherUpdates) {
+                splash.SetStatus("Checking for launcher updates...");
+                try {
+                    LauncherUpdateInfo? update = await LauncherUpdateService.CheckForUpdateAsync();
+                    if (update != null) {
+                        string notesBlock = string.IsNullOrWhiteSpace(update.ReleaseNotesSummary)
+                            ? string.Empty
+                            : $"\n\nHighlights:\n{update.ReleaseNotesSummary}";
+
+                        MessageBoxResult choice = ThemedMessageBox.Show(
+                            $"A new version of BUGrock Launcher is available: {update.TagName} (Current: v{LauncherUpdateService.GetCurrentVersion()}).{notesBlock}\n\nDo you want to download and install it now?",
+                            "Launcher Update Available",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Information);
+
+                        if (choice == MessageBoxResult.Yes) {
+                            await LauncherUpdateService.DownloadVerifyAndLaunchUpdaterAsync(
+                                update,
+                                (status, _) => splash.SetStatus(status));
+                            Shutdown();
+                            return;
+                        }
+                    }
+                } catch (Exception ex) {
+                    Trace.WriteLine("Startup update check skipped: " + ex.Message);
+                }
+            }
+
             // 1. Startup check for FPS Unlocker (unclogs 60 FPS / VSync cap)
             if (main.UserPrefs.FpsUnlockerEnabled) {
                 await FpsUnlockerHelper.CheckAndApplyOnStartupAsync(splash, true, main.UserPrefs.MaxFramerate);

@@ -166,6 +166,34 @@ namespace BUGrockLauncher
 
                     if (v.PackageType == PackageType.GDK)
                     {
+                        if (v.VersionParts.Length >= 2 &&
+                            (v.VersionParts[0] > 1 || (v.VersionParts[0] == 1 && v.VersionParts[1] >= 26)) &&
+                            !WindowsPackageDeploymentService.IsWindowsAppRuntime18Installed(out _))
+                        {
+                            MessageBoxResult installChoice = Dispatcher.Invoke(() =>
+                                ThemedMessageBox.Show(
+                                    "Microsoft Windows App Runtime 1.8 (x64) is missing or outdated on this PC.\n\n" +
+                                    "Minecraft Bedrock 1.26+ requires Windows App Runtime 1.8 to launch properly.\n\n" +
+                                    "Download the official Microsoft installer now?",
+                                    "Missing Runtime Requirement",
+                                    MessageBoxButton.YesNo,
+                                    MessageBoxImage.Warning));
+
+                            if (installChoice == MessageBoxResult.Yes)
+                            {
+                                try
+                                {
+                                    Process.Start(new ProcessStartInfo
+                                    {
+                                        FileName = "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe",
+                                        UseShellExecute = true
+                                    });
+                                }
+                                catch { }
+                                return;
+                            }
+                        }
+
                         string exePath = Path.Combine(gameDir, "Minecraft.Windows.exe");
                         if (!WindowsPackageDeploymentService.HasValidPeHeader(exePath))
                         {

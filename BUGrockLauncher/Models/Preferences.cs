@@ -8,6 +8,7 @@ namespace BUGrockLauncher.Models
         public bool ShowInstalledOnly { get; set; }
         public bool DeleteAppxAfterDownload { get; set; }
         public bool AutoFetchDecryptionKeys { get; set; } = true;
+        public bool AutoCheckLauncherUpdates { get; set; } = true;
 
         public string WebPerformanceMode { get; set; } = "High";
         public bool SmoothAnimationsEnabled { get; set; } = true;

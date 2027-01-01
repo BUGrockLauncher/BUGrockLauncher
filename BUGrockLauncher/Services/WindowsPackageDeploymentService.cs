@@ -45,6 +45,33 @@ namespace BUGrockLauncher.Services
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool CreateHardLinkW(string linkFileName, string existingFileName, IntPtr securityAttributes);
 
+        public static bool IsWindowsAppRuntime18Installed(out string? detectedVersion)
+        {
+            detectedVersion = null;
+            try
+            {
+                var pkgManager = new PackageManager();
+                foreach (Package pkg in pkgManager.FindPackagesForUser(string.Empty, "Microsoft.WindowsAppRuntime.1.8_8wekyb3d8bbwe"))
+                {
+                    var v = pkg.Id.Version;
+                    var parsed = new System.Version(v.Major, v.Minor, v.Build, v.Revision);
+                    var minRequired = new System.Version(8000, 770, 947, 0);
+                    if (parsed >= minRequired)
+                    {
+                        detectedVersion = parsed.ToString();
+                        return true;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"WindowsAppRuntime.1.8 check warning: {ex.Message}");
+                // Do not block launch if PackageManager query itself fails unexpectedly.
+                return true;
+            }
+            return false;
+        }
+
         public static IEnumerable<Package> FindPackagesForFamily(string packageFamily)
         {
             return new PackageManager().FindPackages(packageFamily);
@@ -364,6 +391,20 @@ namespace BUGrockLauncher.Services
             if (diagnostics == null || diagnostics.Count == 0)
             {
                 throw new InvalidOperationException($"No registered package found for family '{packageFamily}'.");
+            }
+
+            string? aumid = diagnostics[0].AppInfo?.AppUserModelId;
+            if (!string.IsNullOrWhiteSpace(aumid))
+            {
+                // Launch through Explorer so the Desktop AppX container is activated in the normal user shell
+                // even when BUGrock_Launcher.exe is running elevated as Administrator.
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"shell:AppsFolder\\{aumid}",
+                    UseShellExecute = true
+                });
+                return;
             }
 
             var launchResult = await diagnostics[0].LaunchAsync();

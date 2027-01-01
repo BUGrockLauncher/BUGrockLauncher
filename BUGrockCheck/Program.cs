@@ -33,6 +33,7 @@ namespace BUGrockCheck
         private Panel cardClip;
         private Panel cardGaming;
         private Panel cardWUA;
+        private Panel cardWinAppSdk;
 
         // Status Labels
         private Label lblNet8Status;
@@ -43,6 +44,7 @@ namespace BUGrockCheck
         private Label lblClipStatus;
         private Label lblGamingStatus;
         private Label lblWUAStatus;
+        private Label lblWinAppSdkStatus;
 
         // Fix Buttons
         private Button btnNet8Fix;
@@ -53,6 +55,7 @@ namespace BUGrockCheck
         private Button btnClipFix;
         private Button btnGamingFix;
         private Button btnWUAFix;
+        private Button btnWinAppSdkFix;
 
         // Footer Controls
         private Button btnLaunch;
@@ -181,6 +184,10 @@ namespace BUGrockCheck
             cardWUA = CreateCheckCard("8. Windows Update Service (wuauserv)",
                 "Required to fetch official download packages. Windows starts it automatically when downloading.",
                 ref lblWUAStatus, ref btnWUAFix, "Enable Service", delegate { EnableAndStartService("wuauserv", "Windows Update"); }, ref y, body);
+
+            cardWinAppSdk = CreateCheckCard("9. Windows App Runtime 1.8 (x64)",
+                "Required by modern Minecraft Bedrock (1.26+ GDK) builds to launch cleanly.",
+                ref lblWinAppSdkStatus, ref btnWinAppSdkFix, "Download & Install", OnDownloadWinAppSdk, ref y, body);
 
             this.Controls.Add(body);
 
@@ -548,6 +555,22 @@ namespace BUGrockCheck
             lblWUAStatus.ForeColor = wuaRes.StatusColor;
             if (btnWUAFix != null) btnWUAFix.Visible = (wuaRes.IsDisabled || !wuaRes.IsInstalled);
 
+            // 9. Windows App Runtime 1.8 Check
+            string winAppSdkVer = DetectWindowsAppRuntime18Version();
+            bool isWinAppSdkOk = !string.IsNullOrEmpty(winAppSdkVer);
+            if (isWinAppSdkOk)
+            {
+                lblWinAppSdkStatus.Text = "[ PASS: v" + winAppSdkVer + " ]";
+                lblWinAppSdkStatus.ForeColor = AccentGreen;
+                if (btnWinAppSdkFix != null) btnWinAppSdkFix.Visible = false;
+            }
+            else
+            {
+                lblWinAppSdkStatus.Text = "[ MISSING: Required for 1.26+ ]";
+                lblWinAppSdkStatus.ForeColor = WarningOrange;
+                if (btnWinAppSdkFix != null) btnWinAppSdkFix.Visible = true;
+            }
+
             // Overall Evaluation
             bool criticalServicesOk = (!appxRes.IsDisabled && !clipRes.IsDisabled && !wuaRes.IsDisabled);
 
@@ -646,6 +669,56 @@ namespace BUGrockCheck
         private void OnDownloadVC(object sender, EventArgs e)
         {
             DownloadAndRun("https://aka.ms/vs/17/release/vc_redist.x64.exe", "vc_redist.x64.exe", "Visual C++ 2015-2022");
+        }
+
+        private void OnDownloadWinAppSdk(object sender, EventArgs e)
+        {
+            DownloadAndRun("https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe", "windowsappruntimeinstall-x64.exe", "Windows App Runtime 1.8");
+        }
+
+        private static string DetectWindowsAppRuntime18Version()
+        {
+            string best = string.Empty;
+            Version minRequired = new Version(8000, 770, 947, 0);
+            Version bestVer = null;
+
+            string[] regPaths = new string[]
+            {
+                @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Applications"
+            };
+            RegistryHive[] hives = new RegistryHive[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine };
+
+            for (int i = 0; i < regPaths.Length; i++)
+            {
+                try
+                {
+                    using (RegistryKey baseKey = RegistryKey.OpenBaseKey(hives[i], RegistryView.Registry64))
+                    using (RegistryKey sub = baseKey.OpenSubKey(regPaths[i]))
+                    {
+                        if (sub == null) continue;
+                        foreach (string name in sub.GetSubKeyNames())
+                        {
+                            if (!name.StartsWith("Microsoft.WindowsAppRuntime.1.8_", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (name.IndexOf("_x64_", StringComparison.OrdinalIgnoreCase) < 0) continue;
+
+                            string[] parts = name.Split('_');
+                            Version parsed;
+                            if (parts.Length >= 2 && Version.TryParse(parts[1], out parsed))
+                            {
+                                if (parsed >= minRequired && (bestVer == null || parsed > bestVer))
+                                {
+                                    bestVer = parsed;
+                                    best = parsed.ToString();
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            return best;
         }
 
         private void OnDownloadWV(object sender, EventArgs e)

@@ -282,8 +282,21 @@
                             <CheckBox Grid.Column="1" x:Name="SettingsAutoKeysToggle" Click="SettingsAutoKeysToggle_Click" Style="{StaticResource ModernPillToggleStyle}" VerticalAlignment="Center" Margin="16,0,0,0"/>
                         </Grid>
 
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                <TextBlock Text="Check for launcher updates on startup" Foreground="#FFFFFF" FontSize="12.5" FontWeight="SemiBold"/>
+                                <TextBlock Text="Automatically checks GitHub Releases during startup and prompts before downloading verified updates." Foreground="#767A92" FontSize="11" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <CheckBox Grid.Column="1" x:Name="SettingsAutoUpdateToggle" Click="SettingsAutoUpdateToggle_Click" Style="{StaticResource ModernPillToggleStyle}" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                        </Grid>
+
                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                            <Button Content="🌐 Versions API Endpoints..." Click="OpenEndpoints_Click" Style="{StaticResource DarkButtonStyle}" Height="30" Padding="14,0" FontSize="11"/>
+                            <Button Content="🌐 Versions API Endpoints..." Click="OpenEndpoints_Click" Style="{StaticResource DarkButtonStyle}" Height="30" Padding="14,0" FontSize="11" Margin="0,0,8,0"/>
+                            <Button Content="🔄 Check Launcher Updates" Click="CheckLauncherUpdates_Click" Style="{StaticResource DarkButtonStyle}" Height="30" Padding="14,0" FontSize="11"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>

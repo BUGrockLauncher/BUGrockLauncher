@@ -136,6 +136,11 @@ namespace BUGrockLauncher.Views.Controls
                     SettingsDeleteAppxToggle.IsChecked = prefs.DeleteAppxAfterDownload;
                     AnimationHelper.UpdatePillState(SettingsDeleteAppxToggle, animate: false);
                 }
+                if (SettingsAutoUpdateToggle != null)
+                {
+                    SettingsAutoUpdateToggle.IsChecked = prefs.AutoCheckLauncherUpdates;
+                    AnimationHelper.UpdatePillState(SettingsAutoUpdateToggle, animate: false);
+                }
             }
             catch (Exception ex)
             {
@@ -574,6 +579,68 @@ namespace BUGrockLauncher.Views.Controls
             if (_host == null) return;
             _host.UserPrefs.DeleteAppxAfterDownload = SettingsDeleteAppxToggle.IsChecked ?? false;
             _host.RewritePrefs();
+        }
+
+        private void SettingsAutoUpdateToggle_Click(object sender, RoutedEventArgs e)
+        {
+            if (_host == null) return;
+            _host.UserPrefs.AutoCheckLauncherUpdates = SettingsAutoUpdateToggle.IsChecked ?? false;
+            _host.RewritePrefs();
+        }
+
+        private async void CheckLauncherUpdates_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn) btn.IsEnabled = false;
+            try
+            {
+                LauncherUpdateInfo? update = await LauncherUpdateService.CheckForUpdateAsync();
+                if (update == null)
+                {
+                    ThemedMessageBox.Show(
+                        $"You are already running the latest version (v{LauncherUpdateService.GetCurrentVersion()}).",
+                        "Up to Date",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    return;
+                }
+
+                string notesBlock = string.IsNullOrWhiteSpace(update.ReleaseNotesSummary)
+                    ? string.Empty
+                    : $"\n\nHighlights:\n{update.ReleaseNotesSummary}";
+
+                MessageBoxResult choice = ThemedMessageBox.Show(
+                    $"A new version of BUGrock Launcher is available: {update.TagName} (Current: v{LauncherUpdateService.GetCurrentVersion()}).{notesBlock}\n\nDownload and install this update now?",
+                    "Launcher Update Available",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+
+                if (choice != MessageBoxResult.Yes) return;
+
+                var progressDialog = new ProgressDialog("Updating BUGrock Launcher", $"Downloading {update.TagName}...")
+                {
+                    Owner = Window.GetWindow(this)
+                };
+                progressDialog.Show();
+                try
+                {
+                    await LauncherUpdateService.DownloadVerifyAndLaunchUpdaterAsync(
+                        update,
+                        (status, _) => progressDialog.SetMessage(status));
+                    Application.Current.Shutdown();
+                }
+                finally
+                {
+                    progressDialog.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                ThemedMessageBox.Show($"Update failed:\n{ex.Message}", "Update Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                if (sender is Button b) b.IsEnabled = true;
+            }
         }
 
         private void SettingsLaunchCheckerBtn_Click(object sender, RoutedEventArgs e)
