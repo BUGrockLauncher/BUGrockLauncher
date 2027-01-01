@@ -194,7 +194,7 @@ namespace BUGrockLauncher.Views.Controls
             {
                 try
                 {
-                    string localSkin = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "bugrock_skin.png");
+                    string localSkin = Path.Combine(AppPaths.RootDirectory, "Assets", "bugrock_skin.png");
                     if (File.Exists(localSkin))
                     {
                         LoadSkinByPath(localSkin, "BUGrock (Glitched)", isBugrock: true);
@@ -291,7 +291,7 @@ namespace BUGrockLauncher.Views.Controls
                 {
                     var newSkin = SteveHeadHelper.LoadSkinFromFile(ofd.FileName);
 
-                    string cacheDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "skin_cache");
+                    string cacheDir = Path.Combine(AppPaths.RootDirectory, "skin_cache");
                     if (!Directory.Exists(cacheDir))
                     {
                         Directory.CreateDirectory(cacheDir);

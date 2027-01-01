@@ -19,9 +19,9 @@ namespace BUGrockLauncher {
         protected override async void OnStartup(StartupEventArgs e) {
             base.OnStartup(e);
             try {
-                System.IO.Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
+                System.IO.Directory.SetCurrentDirectory(AppPaths.RootDirectory);
             } catch { }
-            Trace.Listeners.Add(new SanitizingTraceListener(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Log.txt")));
+            Trace.Listeners.Add(new SanitizingTraceListener(System.IO.Path.Combine(AppPaths.RootDirectory, "Log.txt")));
             Trace.AutoFlush = true;
 
             DispatcherUnhandledException += (sender, args) => {
@@ -77,7 +77,9 @@ namespace BUGrockLauncher {
                             $"A new version of BUGrock Launcher is available: {update.TagName}{sizeInfo} (Current: v{LauncherUpdateService.GetCurrentVersion()}).{notesBlock}\n\nDo you want to download and install it now?",
                             "Launcher Update Available",
                             MessageBoxButton.YesNo,
-                            MessageBoxImage.Information);
+                            MessageBoxImage.Information,
+                            owner: splash,
+                            topmost: true);
 
                         if (choice == MessageBoxResult.Yes) {
                             await LauncherUpdateService.DownloadVerifyAndLaunchUpdaterAsync(

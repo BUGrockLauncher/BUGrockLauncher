@@ -65,7 +65,7 @@ namespace BUGrockLauncher.Helpers
         {
             get
             {
-                string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Backups");
+                string dir = Path.Combine(AppPaths.RootDirectory, "Backups");
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
                 return dir;
             }
@@ -105,7 +105,7 @@ namespace BUGrockLauncher.Helpers
         {
             try
             {
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string baseDir = AppPaths.RootDirectory;
                 string rootBackups = BackupsDirectory;
 
                 // Clean up any orphaned .tmp files left from interrupted atomic updates

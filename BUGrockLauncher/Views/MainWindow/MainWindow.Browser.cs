@@ -99,7 +99,7 @@ namespace BUGrockLauncher {
             if (_sharedEnvironment != null) return _sharedEnvironment;
             // Unified standard environment for both Servers List and In-App Browser (MCPEDL / CurseForge)
             // Stores WebView2 runtime profile & cache neatly inside <LauncherDir>\cache\webview2
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string baseDir = AppPaths.RootDirectory;
             string webViewCacheDir = Path.Combine(baseDir, "cache", "webview2");
             try {
                 string legacyWebViewDir = Path.Combine(baseDir, "BUGrock_Launcher.exe.WebView2");

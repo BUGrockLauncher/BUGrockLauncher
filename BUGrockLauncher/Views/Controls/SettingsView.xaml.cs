@@ -649,8 +649,7 @@ namespace BUGrockLauncher.Views.Controls
 
         private void SettingsLaunchCheckerBtn_Click(object sender, RoutedEventArgs e)
         {
-            string exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BUGrock_Launcher_Bin", "BUGrock_Check.exe");
-            if (!File.Exists(exe)) exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BUGrock_Check.exe");
+            string exe = AppPaths.ResolveBinFile("BUGrock_Check.exe");
             if (File.Exists(exe))
             {
                 Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = true });

@@ -30,8 +30,8 @@ namespace BUGrockLauncher {
     public partial class MainWindow : Window, ICommonVersionCommands {
         private const string GDK_SHIM_NAME = @"BUGrockGdkBridge.exe";
         private const string GDK_DECRYPT_HELPER_NAME = @"BUGrockStageCopy.exe";
-        private static readonly string PREFS_PATH = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "preferences.json");
-        private static readonly string IMPORTED_VERSIONS_PATH = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "imported_versions");
+        private static readonly string PREFS_PATH = Path.Combine(AppPaths.RootDirectory, "preferences.json");
+        private static readonly string IMPORTED_VERSIONS_PATH = Path.Combine(AppPaths.RootDirectory, "imported_versions");
         private static string VERSIONS_API_UWP => AppConfig.VersionsApiUwp;
         private static string VERSIONS_API_GDK => AppConfig.VersionsApiGdk;
 
@@ -70,12 +70,12 @@ namespace BUGrockLauncher {
             var versionsApiUWP = !string.IsNullOrWhiteSpace(UserPrefs.VersionsApiUWP) ? UserPrefs.VersionsApiUWP : VERSIONS_API_UWP;
             var versionsApiGDK = !string.IsNullOrWhiteSpace(UserPrefs.VersionsApiGDK) ? UserPrefs.VersionsApiGDK : VERSIONS_API_GDK;
             _versions = new VersionList(
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "versions_uwp.json"),
+                Path.Combine(AppPaths.RootDirectory, "versions_uwp.json"),
                 IMPORTED_VERSIONS_PATH,
                 versionsApiUWP,
                 this,
                 VersionEntryPropertyChanged,
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "versions_gdk.json"),
+                Path.Combine(AppPaths.RootDirectory, "versions_gdk.json"),
                 versionsApiGDK,
                 AppConfig.VersionsApiUwpFallback,
                 AppConfig.VersionsApiGdkFallback);
@@ -754,7 +754,7 @@ namespace BUGrockLauncher {
         }
 
         private void OpenLogFile() {
-            string logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Log.txt");
+            string logPath = Path.Combine(AppPaths.RootDirectory, "Log.txt");
             if (!File.Exists(logPath)) {
                 ThemedMessageBox.Show("Log file not found", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             } else {
@@ -766,7 +766,7 @@ namespace BUGrockLauncher {
         }
 
         private void OpenDataDirectory() {
-            Process.Start("explorer.exe", $"\"{AppDomain.CurrentDomain.BaseDirectory}\"");
+            Process.Start("explorer.exe", $"\"{AppPaths.RootDirectory}\"");
         }
 
         private void UninstallAllManagedVersions() {

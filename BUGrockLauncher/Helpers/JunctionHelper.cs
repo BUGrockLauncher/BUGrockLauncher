@@ -47,7 +47,7 @@ namespace BUGrockLauncher.Helpers
             if (string.IsNullOrWhiteSpace(target)) return false;
             try
             {
-                string baseDir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory)
+                string baseDir = Path.GetFullPath(AppPaths.RootDirectory)
                     .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 string fullTarget = Path.GetFullPath(target)
                     .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;

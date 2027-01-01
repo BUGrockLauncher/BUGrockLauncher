@@ -315,7 +315,7 @@ namespace BUGrockLauncher.Services
             if (packageType == PackageType.GDK)
             {
                 string bridgeDst = Path.Combine(fullInstanceDir, gdkBridgeExeName);
-                string bridgeSrc = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, gdkBridgeExeName);
+                string bridgeSrc = AppPaths.ResolveBinFile(gdkBridgeExeName);
                 string originalManifestBackup = Path.Combine(fullInstanceDir, "AppxManifest_original.xml");
 
                 if (!File.Exists(bridgeDst))
@@ -535,7 +535,7 @@ namespace BUGrockLauncher.Services
             CancellationToken cancellationToken = default)
         {
             string fullDestDir = Path.GetFullPath(destinationDir);
-            string helperExePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, stageCopyExeName);
+            string helperExePath = AppPaths.ResolveBinFile(stageCopyExeName);
             if (!File.Exists(helperExePath))
             {
                 return new MsixvcExtractionOutcome(

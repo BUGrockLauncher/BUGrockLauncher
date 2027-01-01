@@ -21,7 +21,7 @@ namespace BUGrockLauncher.Helpers
 
             try
             {
-                string envPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".env");
+                string envPath = Path.Combine(AppPaths.RootDirectory, ".env");
                 if (File.Exists(envPath))
                 {
                     foreach (string rawLine in File.ReadAllLines(envPath))

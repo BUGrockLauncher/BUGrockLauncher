@@ -132,20 +132,28 @@ namespace BUGrockLauncher.Views.Dialogs {
             Close();
         }
 
-        public static MessageBoxResult Show(string message, string title = "BUGrock Launcher", MessageBoxButton buttons = MessageBoxButton.OK, MessageBoxImage icon = MessageBoxImage.None, Window? owner = null) {
+        public static MessageBoxResult Show(string message, string title = "BUGrock Launcher", MessageBoxButton buttons = MessageBoxButton.OK, MessageBoxImage icon = MessageBoxImage.None, Window? owner = null, bool topmost = false) {
             var app = Application.Current;
             if (app != null && !app.Dispatcher.CheckAccess()) {
-                return (MessageBoxResult)app.Dispatcher.Invoke(new Func<MessageBoxResult>(() => Show(message, title, buttons, icon, owner)));
+                return (MessageBoxResult)app.Dispatcher.Invoke(new Func<MessageBoxResult>(() => Show(message, title, buttons, icon, owner, topmost)));
             }
 
             owner = BUGrockLauncher.Helpers.ModalDialogHelper.ResolveMainWindow(owner);
-
-
 
             var dialog = new ThemedMessageBox(message, title, buttons, icon);
 
             BUGrockLauncher.Helpers.ModalDialogHelper.SafeSetOwner(dialog, owner);
             BUGrockLauncher.Helpers.ModalDialogHelper.CenterOnOwner(dialog);
+
+            if (topmost) {
+                dialog.Topmost = true;
+                dialog.Loaded += (_, _) => {
+                    try {
+                        dialog.Activate();
+                        dialog.Focus();
+                    } catch { }
+                };
+            }
 
             MainWindow? mainWin = (owner as MainWindow) ?? (app?.MainWindow as MainWindow);
             try {

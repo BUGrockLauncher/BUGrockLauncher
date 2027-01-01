@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using BUGrockLauncher.Helpers;
 using System.IO.Compression;
 using System.Linq;
 
@@ -7,7 +8,7 @@ namespace BUGrockLauncher.Services
 {
     public static class DDFWManager
     {
-        public static string RootFolder => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "DDFW");
+        public static string RootFolder => Path.Combine(AppPaths.RootDirectory, "DDFW");
         public static string AddonsFolder => Path.Combine(RootFolder, "Addons");
         public static string TexturePacksFolder => Path.Combine(RootFolder, "TexturePacks");
         public static string MapsFolder => Path.Combine(RootFolder, "Maps");

@@ -56,7 +56,7 @@ namespace BUGrockLauncher.Services
 
         public InstanceManager()
         {
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string baseDir = AppPaths.RootDirectory;
             InstancesDirectory = Path.Combine(baseDir, "instances");
             PackagesDirectory = Path.Combine(baseDir, "packages");
             BackupsDirectory = Path.Combine(baseDir, "Backups");
@@ -1016,7 +1016,7 @@ namespace BUGrockLauncher.Services
         {
             try
             {
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string baseDir = AppPaths.RootDirectory;
 
                 // 1. Scan inside instances directory for uncataloged subfolders
                 if (Directory.Exists(InstancesDirectory))

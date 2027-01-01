@@ -11,6 +11,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using BUGrockLauncher.Helpers;
 
 namespace BUGrockLauncher.Services
 {
@@ -49,26 +50,26 @@ namespace BUGrockLauncher.Services
 
         public static bool IsModularStandalone()
         {
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            return File.Exists(Path.Combine(baseDir, "coreclr.dll")) &&
-                   File.Exists(Path.Combine(baseDir, "System.Private.CoreLib.dll"));
+            string binDir = AppPaths.BinDirectory;
+            return File.Exists(Path.Combine(binDir, "coreclr.dll")) &&
+                   File.Exists(Path.Combine(binDir, "System.Private.CoreLib.dll"));
         }
 
         public static bool IsLiteEdition()
         {
             if (IsModularStandalone()) return false;
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            return File.Exists(Path.Combine(baseDir, "BUGrock_Launcher.runtimeconfig.json")) ||
-                   File.Exists(Path.Combine(baseDir, "BUGrock_Launcher.dll"));
+            string binDir = AppPaths.BinDirectory;
+            return File.Exists(Path.Combine(binDir, "BUGrock_Launcher.runtimeconfig.json")) ||
+                   File.Exists(Path.Combine(binDir, "BUGrock_Launcher.dll"));
         }
 
         public static string ComputeLocalRuntimeFingerprint()
         {
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string binDir = AppPaths.BinDirectory;
             var parts = new string[RuntimeFingerprintFiles.Length];
             for (int i = 0; i < RuntimeFingerprintFiles.Length; i++)
             {
-                string path = Path.Combine(baseDir, RuntimeFingerprintFiles[i]);
+                string path = Path.Combine(binDir, RuntimeFingerprintFiles[i]);
                 if (File.Exists(path))
                 {
                     using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072);
@@ -395,7 +396,7 @@ namespace BUGrockLauncher.Services
                 onProgress("Preparing update files...", 100);
                 ZipFile.ExtractToDirectory(zipPath, extractedDir, overwriteFiles: true);
 
-                string targetDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string targetDir = AppPaths.RootDirectory;
                 string targetExe = Path.Combine(targetDir, "BUGrock_Launcher.exe");
                 int pid = Process.GetCurrentProcess().Id;
 

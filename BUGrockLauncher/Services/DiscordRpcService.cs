@@ -520,7 +520,7 @@ namespace BUGrockLauncher.Services
             CheckOptionsFile(uwpOpt, candidates);
 
             // 3. Instances folder
-            string instancesFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "instances");
+            string instancesFolder = Path.Combine(AppPaths.RootDirectory, "instances");
             if (Directory.Exists(instancesFolder))
             {
                 foreach (var inst in Directory.GetDirectories(instancesFolder))
@@ -664,7 +664,7 @@ namespace BUGrockLauncher.Services
             if (Directory.Exists(uwpPe)) mojangRoots.Add(uwpPe);
 
             // Custom instances
-            string instancesFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "instances");
+            string instancesFolder = Path.Combine(AppPaths.RootDirectory, "instances");
             if (Directory.Exists(instancesFolder))
             {
                 foreach (var inst in Directory.GetDirectories(instancesFolder))

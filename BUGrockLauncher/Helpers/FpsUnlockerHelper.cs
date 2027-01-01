@@ -38,7 +38,7 @@ namespace BUGrockLauncher.Helpers
                 }
 
                 // 4. Launcher portable instances & extracted versions
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string baseDir = AppPaths.RootDirectory;
                 string instancesDir = Path.Combine(baseDir, "instances");
                 if (Directory.Exists(instancesDir))
                 {
@@ -116,7 +116,7 @@ namespace BUGrockLauncher.Helpers
             // If no options file exists yet, create one inside installed portable instances (never create AppData folders on C: when unused)
             if (files.Count == 0)
             {
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string baseDir = AppPaths.RootDirectory;
                 string instancesDir = Path.Combine(baseDir, "instances");
                 if (Directory.Exists(instancesDir))
                 {

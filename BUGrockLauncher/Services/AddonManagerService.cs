@@ -109,7 +109,7 @@ namespace BUGrockLauncher.Services
 
             try
             {
-                string baseDir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory)
+                string baseDir = Path.GetFullPath(AppPaths.RootDirectory)
                     .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
                 var pkgManager = new Windows.Management.Deployment.PackageManager();
@@ -459,7 +459,7 @@ namespace BUGrockLauncher.Services
             var visitedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (comMojangExists) visitedDirs.Add(Path.GetFullPath(comMojang));
 
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string baseDir = AppPaths.RootDirectory;
             var candidateDirs = new List<string>();
             var instances = InstanceManager.Instance.GetInstances();
 
@@ -565,7 +565,7 @@ namespace BUGrockLauncher.Services
                 list.Add(item);
             }
 
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string baseDir = AppPaths.RootDirectory;
             var candidateDirs = new List<string>();
             var instances = InstanceManager.Instance.GetInstances();
 

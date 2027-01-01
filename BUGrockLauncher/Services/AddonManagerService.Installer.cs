@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using BUGrockLauncher.Helpers;
 using System.Text.RegularExpressions;
 using BUGrockLauncher.Models;
 
@@ -425,7 +426,7 @@ namespace BUGrockLauncher.Services
         {
             try
             {
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string baseDir = AppPaths.RootDirectory;
                 string sourceFolder = Path.Combine(baseDir, "Assets", "DefaultPacks", "BUG_Guy_Family");
                 string sourceMcpack = Path.Combine(baseDir, "Assets", "DefaultPacks", "BUG_Guy_Family.mcpack");
 

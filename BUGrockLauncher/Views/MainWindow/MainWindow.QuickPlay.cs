@@ -80,7 +80,7 @@ namespace BUGrockLauncher {
                 var match = _versions.FirstOrDefault(v => !v.IsExternal && string.Equals(Path.GetFullPath(v.GameDirectory), Path.GetFullPath(loc), StringComparison.OrdinalIgnoreCase));
                 if (match != null) return match;
 
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string baseDir = AppPaths.RootDirectory;
                 if (Path.GetFullPath(loc).StartsWith(Path.GetFullPath(baseDir), StringComparison.OrdinalIgnoreCase)) {
                     return null;
                 }
@@ -300,7 +300,7 @@ namespace BUGrockLauncher {
                 return existing;
             }
 
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string baseDir = AppPaths.RootDirectory;
             string targetDir = candidate.InstalledDirectory ?? Path.Combine(baseDir, (candidate.VersionType == VersionType.Preview ? "Minecraft-Preview-" : "Minecraft-") + candidate.Name);
             var newVer = new Version(candidate.Name, targetDir, this, candidate.PackageType) {
                 VersionType = candidate.VersionType
@@ -313,7 +313,7 @@ namespace BUGrockLauncher {
         private List<LocalVersionCandidate> ScanLocalVersions() {
             var candidates = new Dictionary<string, LocalVersionCandidate>(StringComparer.OrdinalIgnoreCase);
 
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string baseDir = AppPaths.RootDirectory;
             string curDir = Directory.GetCurrentDirectory();
             string pkgDir = InstanceManager.Instance.PackagesDirectory;
             var dirsToScan = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { baseDir, curDir, pkgDir };

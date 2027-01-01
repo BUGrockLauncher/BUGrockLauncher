@@ -38,6 +38,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Failed compiling BUGrockStageCopy.exe" }
           & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /out:"build_artifacts\Helpers\BUGrockGdkBridge.exe" BUGrockGdkBridge\Program.cs
           if ($LASTEXITCODE -ne 0) { throw "Failed compiling BUGrockGdkBridge.exe" }
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:"BUGrockLauncher\Assets\bugrock.ico" /win32manifest:"BUGrockLauncher\app.manifest" /out:"build_artifacts\Helpers\BUGrock_Launcher_Stub.exe" BUGrockBootstrap\Program.cs
+          if ($LASTEXITCODE -ne 0) { throw "Failed compiling BUGrock_Launcher_Stub.exe" }
 
       - name: Publish Lite Edition (Framework-Dependent)
         shell: pwsh
@@ -48,14 +50,15 @@ jobs:
           Copy-Item -Path README.md, LICENSE.txt, THIRD-PARTY-LICENSES.md -Destination build_artifacts\Lite -Force
           Remove-Item -Path build_artifacts\Lite\*.pdb, build_artifacts\Lite\*.xml -Force -ErrorAction SilentlyContinue
 
-      - name: Publish Full Standalone Edition (Self-Contained Modular for Delta Updates)
+      - name: Publish Full Standalone Edition (Self-Contained Modular in BUGrock_Launcher_Bin)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path build_artifacts\Standalone
-          dotnet publish BUGrockLauncher\BUGrockLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o build_artifacts\Standalone
-          Copy-Item -Path build_artifacts\Helpers\*.exe -Destination build_artifacts\Standalone -Force
+          New-Item -ItemType Directory -Force -Path build_artifacts\Standalone\BUGrock_Launcher_Bin | Out-Null
+          dotnet publish BUGrockLauncher\BUGrockLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o build_artifacts\Standalone\BUGrock_Launcher_Bin
+          Copy-Item -Path build_artifacts\Helpers\BUGrock_Check.exe, build_artifacts\Helpers\BUGrockStageCopy.exe, build_artifacts\Helpers\BUGrockGdkBridge.exe -Destination build_artifacts\Standalone\BUGrock_Launcher_Bin -Force
+          Copy-Item -Path build_artifacts\Helpers\BUGrock_Launcher_Stub.exe -Destination build_artifacts\Standalone\BUGrock_Launcher.exe -Force
           Copy-Item -Path README.md, LICENSE.txt, THIRD-PARTY-LICENSES.md -Destination build_artifacts\Standalone -Force
-          Remove-Item -Path build_artifacts\Standalone\*.pdb, build_artifacts\Standalone\*.xml -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path build_artifacts\Standalone\BUGrock_Launcher_Bin\*.pdb, build_artifacts\Standalone\BUGrock_Launcher_Bin\*.xml -Force -ErrorAction SilentlyContinue
 
       - name: Upload Lite Edition Artifact
         uses: actions/upload-artifact@v4
@@ -85,24 +88,22 @@ jobs:
           Compress-Archive -Path "build_artifacts\Lite\*" -DestinationPath $liteZip -Force
           Compress-Archive -Path "build_artifacts\Standalone\*" -DestinationPath $fullZip -Force
 
-          # Package lightweight delta app-update archive (~1-2 MB) excluding unchanged .NET 8 / WPF runtime binaries
-          New-Item -ItemType Directory -Force -Path build_artifacts\AppUpdate | Out-Null
-          $appFiles = @(
+          # Package lightweight delta app-update archive (~3.5 MB) preserving BUGrock_Launcher_Bin\ layout
+          New-Item -ItemType Directory -Force -Path build_artifacts\AppUpdate\BUGrock_Launcher_Bin | Out-Null
+          Copy-Item -Path "build_artifacts\Standalone\BUGrock_Launcher.exe", "build_artifacts\Standalone\README.md", "build_artifacts\Standalone\LICENSE.txt", "build_artifacts\Standalone\THIRD-PARTY-LICENSES.md" -Destination "build_artifacts\AppUpdate" -Force
+          $appBinFiles = @(
             "BUGrock_Launcher.exe",
             "BUGrock_Launcher.dll",
             "BUGrock_Launcher.deps.json",
             "BUGrock_Launcher.runtimeconfig.json",
             "BUGrock_Check.exe",
             "BUGrockStageCopy.exe",
-            "BUGrockGdkBridge.exe",
-            "README.md",
-            "LICENSE.txt",
-            "THIRD-PARTY-LICENSES.md"
+            "BUGrockGdkBridge.exe"
           )
-          foreach ($af in $appFiles) {
-            $src = Join-Path "build_artifacts\Standalone" $af
+          foreach ($af in $appBinFiles) {
+            $src = Join-Path "build_artifacts\Standalone\BUGrock_Launcher_Bin" $af
             if (Test-Path $src) {
-              Copy-Item -Path $src -Destination "build_artifacts\AppUpdate" -Force
+              Copy-Item -Path $src -Destination "build_artifacts\AppUpdate\BUGrock_Launcher_Bin" -Force
             }
           }
           Compress-Archive -Path "build_artifacts\AppUpdate\*" -DestinationPath $appUpdateZip -Force
@@ -113,9 +114,9 @@ jobs:
           $fullExeHash = (Get-FileHash -Algorithm SHA256 -Path "build_artifacts\Standalone\BUGrock_Launcher.exe").Hash.ToLowerInvariant()
           $liteExeHash = (Get-FileHash -Algorithm SHA256 -Path "build_artifacts\Lite\BUGrock_Launcher.exe").Hash.ToLowerInvariant()
 
-          # Compute runtime fingerprint from core .NET 8 + WPF + WebView2 binaries so delta updates stay safe
+          # Compute runtime fingerprint from core .NET 8 + WPF + WebView2 binaries in BUGrock_Launcher_Bin
           $rtParts = foreach ($rtName in @("coreclr.dll", "System.Private.CoreLib.dll", "PresentationFramework.dll", "WebView2Loader.dll", "Microsoft.Web.WebView2.Core.dll")) {
-            $rtPath = Join-Path "build_artifacts\Standalone" $rtName
+            $rtPath = Join-Path "build_artifacts\Standalone\BUGrock_Launcher_Bin" $rtName
             if (Test-Path $rtPath) {
               (Get-FileHash -Algorithm SHA256 -Path $rtPath).Hash.ToLowerInvariant()
             } else {
